@@ -77,6 +77,13 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
   const [targetMobilizationDate, setTargetMobilizationDate] = useState('');
   const [submittingBatch, setSubmittingBatch] = useState(false);
 
+  // Duplicate Clearance Warning Modal State (Booked Slots Assignment)
+  const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
+  const [duplicateCandidates, setDuplicateCandidates] = useState<any[]>([]);
+  const [slotPostExpiryDate, setSlotPostExpiryDate] = useState('');
+  const [slotOverrideAuthorized, setSlotOverrideAuthorized] = useState(false);
+  const [slotOverrideReason, setSlotOverrideReason] = useState('Client site gate audit turnaround exception');
+
   // Bulk Paste State
   const [pastedBadges, setPastedBadges] = useState('');
 
@@ -272,7 +279,12 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
   };
 
   // Batch Assign Selected Personnel
-  const handleConfirmBatchAssign = async () => {
+  const handleConfirmBatchAssign = async (options?: {
+    override?: boolean;
+    excludeDuplicates?: boolean;
+    customApptDate?: string;
+  }) => {
+    if (submittingBatch) return;
     if (selectedCandidateIds.size === 0) {
       showFeedback('error', 'Please select at least one employee from the roster table.');
       return;
@@ -282,7 +294,84 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
       selectedCandidateIds.has(emp.id || emp.employeeNo)
     );
 
-    const payloadEmployees = selectedList.map((emp) => ({
+    const effectiveDate = options?.customApptDate || targetMobilizationDate;
+    const effectiveTestId = slotData?.testId || '5004955';
+
+    // If not explicitly overriding or excluding duplicates, pre-check eligibility
+    if (!options?.override && !options?.excludeDuplicates) {
+      try {
+        setSubmittingBatch(true);
+        const checkResults = await Promise.all(
+          selectedList.map(async (emp) => {
+            try {
+              const res = await api.checkEligibility(emp.id, effectiveTestId);
+              return {
+                employee: emp,
+                eligibility: res.data?.eligibility
+              };
+            } catch {
+              return { employee: emp, eligibility: null };
+            }
+          })
+        );
+
+        const duplicates = checkResults.filter((c) => {
+          if (!c.eligibility || c.eligibility.isEligible) return false;
+          // If the appointment date is already on or after expiry, it is not a conflicting duplicate
+          const validUntil = c.eligibility.previousReport?.validUntil
+            ? new Date(c.eligibility.previousReport.validUntil)
+            : null;
+          if (validUntil && effectiveDate && new Date(effectiveDate) >= validUntil) {
+            return false;
+          }
+          return true;
+        });
+
+        if (duplicates.length > 0) {
+          setSubmittingBatch(false);
+          setDuplicateCandidates(duplicates);
+          // Set suggested post expiry date from max validUntil of duplicates
+          const latestExpiry = duplicates.reduce((max, d) => {
+            const v = d.eligibility?.previousReport?.validUntil ? new Date(d.eligibility.previousReport.validUntil) : null;
+            return v && (!max || v > max) ? v : max;
+          }, null as Date | null);
+
+          if (latestExpiry) {
+            const nextDay = new Date(latestExpiry);
+            nextDay.setDate(nextDay.getDate() + 1);
+            setSlotPostExpiryDate(nextDay.toISOString().slice(0, 10));
+          } else {
+            setSlotPostExpiryDate(new Date().toISOString().slice(0, 10));
+          }
+
+          setIsDuplicateModalOpen(true);
+          return;
+        }
+      } catch (err: any) {
+        console.error('Eligibility check error:', err);
+      } finally {
+        setSubmittingBatch(false);
+      }
+    }
+
+    // Determine payload employees (filtering if excludeDuplicates is true)
+    let candidatesToAssign = selectedList;
+    if (options?.excludeDuplicates && duplicateCandidates.length > 0) {
+      const duplicateIds = new Set(
+        duplicateCandidates.map((d) => d.employee.id || d.employee.employeeNo)
+      );
+      candidatesToAssign = selectedList.filter(
+        (emp) => !duplicateIds.has(emp.id || emp.employeeNo)
+      );
+    }
+
+    if (candidatesToAssign.length === 0) {
+      showFeedback('error', 'All selected candidates have active duplicate certificates. No eligible candidates to assign.');
+      setIsDuplicateModalOpen(false);
+      return;
+    }
+
+    const payloadEmployees = candidatesToAssign.map((emp) => ({
       employeeNo: emp.employeeNo,
       name: emp.name,
       department: emp.department
@@ -293,20 +382,37 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
       const res = await api.assignBulkToSlot(slotId, {
         employees: payloadEmployees,
         vendorId: targetClinicAllocation,
-        apptDate: targetMobilizationDate || undefined,
-        note: `Batch slot booking assignment for ${slotData?.title || slotId}`
+        apptDate: effectiveDate || undefined,
+        note: options?.override
+          ? `Batch slot booking assignment [OVERRIDE: ${slotOverrideReason}] for ${slotData?.title || slotId}`
+          : `Batch slot booking assignment for ${slotData?.title || slotId}`,
+        override: options?.override,
+        excludeDuplicates: options?.excludeDuplicates
       });
 
       showFeedback(
         'success',
         `Assigned ${res.data?.assignedCount || payloadEmployees.length} employees successfully to slot ${slotId}!`
       );
+      // Deselect candidates and close modal
       setSelectedCandidateIds(new Set());
+      setIsDuplicateModalOpen(false);
+      setSlotOverrideAuthorized(false);
       await loadSlotDetails();
       setActiveTab('assigned');
       if (onAssignmentUpdated) onAssignmentUpdated();
     } catch (e: any) {
-      showFeedback('error', e.response?.data?.error || 'Batch assignment failed.');
+      if (e.response?.status === 409 && e.response?.data?.duplicates) {
+        setDuplicateCandidates(
+          e.response.data.duplicates.map((d: any) => ({
+            employee: { id: d.employeeId, employeeNo: d.employeeNo, name: d.name, department: d.department },
+            eligibility: d.eligibility
+          }))
+        );
+        setIsDuplicateModalOpen(true);
+      } else {
+        showFeedback('error', e.response?.data?.error || 'Batch assignment failed.');
+      }
     } finally {
       setSubmittingBatch(false);
     }
@@ -314,6 +420,7 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
 
   // Bulk Paste / Badge Submit
   const handleBulkPasteAssign = async () => {
+    if (submittingBatch) return;
     const tokens = pastedBadges
       .split(/[\n,;\t]+/)
       .map((t) => t.trim())
@@ -339,7 +446,17 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
       setActiveTab('assigned');
       if (onAssignmentUpdated) onAssignmentUpdated();
     } catch (e: any) {
-      showFeedback('error', e.response?.data?.error || 'Bulk assignment failed.');
+      if (e.response?.status === 409 && e.response?.data?.duplicates) {
+        setDuplicateCandidates(
+          e.response.data.duplicates.map((d: any) => ({
+            employee: { id: d.employeeId, employeeNo: d.employeeNo, name: d.name, department: d.department },
+            eligibility: d.eligibility
+          }))
+        );
+        setIsDuplicateModalOpen(true);
+      } else {
+        showFeedback('error', e.response?.data?.error || 'Bulk assignment failed.');
+      }
     } finally {
       setSubmittingBatch(false);
     }
@@ -862,7 +979,7 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                       </button>
                       <button
                         type="button"
-                        onClick={handleConfirmBatchAssign}
+                        onClick={() => handleConfirmBatchAssign()}
                         disabled={submittingBatch || selectedCount === 0 || remainingSlots === 0}
                         className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-all disabled:opacity-50"
                       >
@@ -1890,6 +2007,209 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                 className="px-5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs cursor-pointer shadow-sm disabled:opacity-50"
               >
                 {savingSplit ? 'Saving...' : 'Confirm Clinic Split'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate Clearance Warning Modal (Slot Assignment) */}
+      {isDuplicateModalOpen && duplicateCandidates.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden animate-scaleIn">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-amber-500 to-orange-500 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center font-bold">
+                  <span className="material-symbols-outlined text-[24px] text-white">warning</span>
+                </div>
+                <div>
+                  <h3 className="font-bold text-base leading-tight">Duplicate Clearance Record Detected</h3>
+                  <p className="text-xs text-amber-100 mt-0.5">
+                    {duplicateCandidates.length} candidate(s) hold an active PMTA medical clearance certificate
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDuplicateModalOpen(false)}
+                className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4 text-xs text-slate-700 max-h-[75vh] overflow-y-auto">
+              <div className="text-[11.5px] text-slate-700 leading-relaxed bg-amber-50/50 p-3 rounded-lg border border-amber-200">
+                <p>
+                  <strong>Active certificate alert:</strong> One or more candidates selected for this booked slot already hold an active medical clearance. Routine re-testing before expiration causes duplicate clinic billing.
+                </p>
+                <p className="mt-1 text-slate-500 text-[11px]">
+                  If expiry is in a few days or weeks, tests should be scheduled for dates <strong>on or after the expiration date</strong>.
+                </p>
+              </div>
+
+              {/* List of Duplicate Candidates */}
+              <div className="space-y-2">
+                <div className="font-bold text-slate-800 text-[11.5px] uppercase tracking-wide">
+                  Candidate(s) With Existing Clearance ({duplicateCandidates.length})
+                </div>
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50">
+                  {duplicateCandidates.map((dup, idx) => {
+                    const emp = dup.employee;
+                    const prev = dup.eligibility?.previousReport;
+                    const validDateStr = prev?.validUntil ? new Date(prev.validUntil).toISOString().slice(0, 10) : '—';
+                    return (
+                      <div key={emp.id || emp.employeeNo || idx} className="p-3 bg-white space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <div className="font-bold text-slate-900 text-xs flex items-center gap-2">
+                            <span>{emp.name || 'Candidate'}</span>
+                            <span className="text-[11px] font-mono font-normal text-slate-500">({emp.employeeNo})</span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                            {prev?.daysRemaining != null ? `${prev.daysRemaining} days left` : 'Active'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-slate-600">
+                          <div><span className="text-slate-400">Department:</span> {emp.department || '—'}</div>
+                          <div><span className="text-slate-400">Clinic:</span> {prev?.vendorName || 'Arrazi Medical Center'}</div>
+                          <div><span className="text-slate-400">Certificate ID:</span> <span className="font-mono">{prev?.reportId || 'REP-ACTIVE'}</span></div>
+                          <div><span className="text-slate-400">Valid Until:</span> <strong className="text-amber-900">{validDateStr}</strong></div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Resolution Option 1: Exclude Duplicates */}
+              <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2">
+                <div className="font-bold text-emerald-950 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-emerald-600">person_remove</span>
+                    <span>Option 1: Exclude Duplicates &amp; Assign Eligible Candidates Only</span>
+                  </span>
+                  <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-100 px-1.5 py-0.5 rounded">
+                    Recommended
+                  </span>
+                </div>
+                <p className="text-[11px] text-emerald-800">
+                  Automatically deselect the {duplicateCandidates.length} candidate(s) holding active clearance and assign only the remaining {Math.max(0, selectedCandidateIds.size - duplicateCandidates.length)} eligible candidate(s).
+                </p>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    disabled={submittingBatch || selectedCandidateIds.size <= duplicateCandidates.length}
+                    onClick={() => {
+                      // Deselect duplicates from set
+                      const duplicateKeys = new Set(
+                        duplicateCandidates.map((d) => d.employee.id || d.employee.employeeNo)
+                      );
+                      setSelectedCandidateIds((prev) => {
+                        const next = new Set(prev);
+                        duplicateKeys.forEach((k) => next.delete(k));
+                        return next;
+                      });
+                      handleConfirmBatchAssign({ excludeDuplicates: true });
+                    }}
+                    className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {selectedCandidateIds.size <= duplicateCandidates.length
+                      ? 'No Other Eligible Candidates Selected'
+                      : `Assign Only Eligible Candidates (${selectedCandidateIds.size - duplicateCandidates.length} personnel)`}
+                  </button>
+                </div>
+              </div>
+
+              {/* Resolution Option 2: Schedule on/after expiry */}
+              <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/50 space-y-2">
+                <div className="font-bold text-sky-950 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-sky-600">event_available</span>
+                    <span>Option 2: Schedule On / After Expiry Date</span>
+                  </span>
+                </div>
+                <p className="text-[11px] text-sky-800">
+                  Set the mobilization and appointment date to on or after the certificate expiration date to qualify as an advance renewal:
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="date"
+                    value={slotPostExpiryDate}
+                    onChange={(e) => setSlotPostExpiryDate(e.target.value)}
+                    className="flex-1 bg-white border border-sky-300 rounded-lg p-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={!slotPostExpiryDate || submittingBatch}
+                    onClick={() => {
+                      setTargetMobilizationDate(slotPostExpiryDate);
+                      handleConfirmBatchAssign({
+                        override: true,
+                        customApptDate: slotPostExpiryDate
+                      });
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Schedule All on Expiry Date
+                  </button>
+                </div>
+              </div>
+
+              {/* Resolution Option 3: Management Override */}
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    id="chk-slot-override"
+                    checked={slotOverrideAuthorized}
+                    onChange={(e) => setSlotOverrideAuthorized(e.target.checked)}
+                    className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 mt-0.5 cursor-pointer"
+                  />
+                  <label htmlFor="chk-slot-override" className="font-semibold text-slate-800 cursor-pointer">
+                    Option 3: Authorize Early Re-Test Override (Site / Turnaround Exception)
+                  </label>
+                </div>
+                {slotOverrideAuthorized && (
+                  <div className="space-y-2 pt-1 pl-5">
+                    <p className="text-[11px] text-slate-600">
+                      Specify the justification required by the central medical audit team:
+                    </p>
+                    <select
+                      value={slotOverrideReason}
+                      onChange={(e) => setSlotOverrideReason(e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    >
+                      <option value="Client site turnaround protocol requirement">Client site turnaround protocol requirement</option>
+                      <option value="Early gate pass audit & safety re-qualification">Early gate pass audit &amp; safety re-qualification</option>
+                      <option value="Craft / role transfer requiring new baseline">Craft / role transfer requiring new baseline</option>
+                      <option value="Contractual renewal requirement">Contractual renewal requirement</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={submittingBatch}
+                      onClick={() => handleConfirmBatchAssign({ override: true })}
+                      className="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                    >
+                      Authorize Early Re-Test &amp; Assign All ({selectedCandidateIds.size} personnel)
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+              <span className="text-[11px] text-slate-500">
+                Cancel to leave candidate selection unchanged.
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsDuplicateModalOpen(false)}
+                className="px-4 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
+              >
+                Cancel Assignment
               </button>
             </div>
           </div>

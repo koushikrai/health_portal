@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { RequestStatus } from '@prisma/client';
 import { AuditService } from '../services/auditService';
+import { EligibilityService } from '../services/eligibilityService';
 import { RequestRepository } from '../repositories/requestRepository';
 import { EmployeeRepository } from '../repositories/employeeRepository';
 import { VendorRepository } from '../repositories/vendorRepository';
@@ -31,7 +32,7 @@ export class RequestsController {
 
   static async create(req: Request, res: Response) {
     try {
-      const { employeeId, employeeName, department, testId, needByDate, note, batchId } = req.body;
+      const { employeeId, employeeName, department, testId, needByDate, note, batchId, override } = req.body;
       if (!employeeId || !testId) {
         return res.status(400).json({ error: 'employeeId and testId are required' });
       }
@@ -49,6 +50,20 @@ export class RequestsController {
       }
 
       if (!emp) return res.status(404).json({ error: 'Employee not found. Please provide employeeName to create new record.' });
+
+      // Duplicate Clearance Verification
+      const eligibility = await EligibilityService.check(emp.id, testId);
+      if (!eligibility.isEligible && !override) {
+        const validUntil = eligibility.previousReport?.validUntil ? new Date(eligibility.previousReport.validUntil) : null;
+        const isPostExpiry = Boolean(validUntil && needByDate && new Date(needByDate) >= validUntil);
+        if (!isPostExpiry) {
+          return res.status(409).json({
+            error: 'DUPLICATE_CERTIFICATE_EXISTS',
+            message: eligibility.message,
+            eligibility
+          });
+        }
+      }
 
       let createdRequest: any = null;
       let attempts = 0;

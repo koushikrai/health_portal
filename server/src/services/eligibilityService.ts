@@ -11,6 +11,8 @@ export interface EligibilityResult {
     validUntil: Date | null;
     result: string;
     vendorName: string;
+    testName?: string;
+    daysRemaining?: number;
   };
 }
 
@@ -64,7 +66,9 @@ export class EligibilityService {
           testDate: latestReport.testDate,
           validUntil: latestReport.validUntil,
           result: latestReport.result,
-          vendorName: latestReport.vendor.name
+          vendorName: latestReport.vendor.name,
+          testName: test.name,
+          daysRemaining: diffDays
         }
       };
     }
@@ -80,7 +84,9 @@ export class EligibilityService {
           testDate: latestReport.testDate,
           validUntil: latestReport.validUntil,
           result: latestReport.result,
-          vendorName: latestReport.vendor.name
+          vendorName: latestReport.vendor.name,
+          testName: test.name,
+          daysRemaining: diffDays
         }
       };
     }
@@ -96,7 +102,9 @@ export class EligibilityService {
         testDate: latestReport.testDate,
         validUntil: latestReport.validUntil,
         result: latestReport.result,
-        vendorName: latestReport.vendor.name
+        vendorName: latestReport.vendor.name,
+        testName: test.name,
+        daysRemaining: diffDays
       }
     };
   }

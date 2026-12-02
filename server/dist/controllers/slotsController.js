@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SlotsController = void 0;
 const auditService_1 = require("../services/auditService");
 const settingsService_1 = require("../services/settingsService");
+const eligibilityService_1 = require("../services/eligibilityService");
 const slotRepository_1 = require("../repositories/slotRepository");
 const vendorRepository_1 = require("../repositories/vendorRepository");
 const requestRepository_1 = require("../repositories/requestRepository");
@@ -18,7 +19,13 @@ class SlotsController {
             const settings = await settingsService_1.SettingsService.getSettings();
             const expiryDays = settings.slotExpiryDays || 7;
             const now = new Date();
-            const slotRequests = await slotRepository_1.SlotRepository.listOrderByIdDesc();
+            const slotRequestsRaw = await slotRepository_1.SlotRepository.list();
+            const slotRequests = [...slotRequestsRaw].sort((a, b) => {
+                const tsDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+                if (tsDiff !== 0)
+                    return tsDiff;
+                return b.id.localeCompare(a.id, undefined, { numeric: true });
+            });
             // Fetch all active vendors (specifically the 4 in the screenshot: ARZ, BAK, DINA, GAMC + JMC)
             const vendors = await vendorRepository_1.VendorRepository.listActive();
             // Pre-fetch all MedicalRequest records linked to slot requests to compute assignment counts
@@ -539,6 +546,21 @@ class SlotsController {
             if (alreadyAssigned) {
                 return res.status(400).json({ error: `Employee ${emp.name} (${emp.employeeNo}) is already assigned to slot ${id}.` });
             }
+            // Check duplicate clearance certificate
+            const effectiveTestId = slotRequest.testId || '5004955';
+            const eligibility = await eligibilityService_1.EligibilityService.check(emp.id, effectiveTestId);
+            const { override } = req.body;
+            if (!eligibility.isEligible && !override) {
+                const validUntil = eligibility.previousReport?.validUntil ? new Date(eligibility.previousReport.validUntil) : null;
+                const isPostExpiry = Boolean(validUntil && apptDate && new Date(apptDate) >= validUntil);
+                if (!isPostExpiry) {
+                    return res.status(409).json({
+                        error: 'DUPLICATE_CERTIFICATE_EXISTS',
+                        message: eligibility.message,
+                        eligibility
+                    });
+                }
+            }
             // Determine vendor
             let targetVendorId = vendorId;
             const activeClinics = slotRequest.allocations.filter(a => a.allocatedSlots > 0);
@@ -566,7 +588,6 @@ class SlotsController {
                 assignedAt: new Date().toISOString(),
                 customNote: note || 'Assigned to advance pre-booked quota'
             });
-            const effectiveTestId = slotRequest.testId || '5004955';
             const newRequest = await requestRepository_1.RequestRepository.create({
                 id: reqId,
                 employeeId: emp.id,
@@ -616,7 +637,7 @@ class SlotsController {
     static async assignBulk(req, res) {
         try {
             const { id } = req.params;
-            const { employees, vendorId, apptDate, note } = req.body;
+            const { employees, vendorId, apptDate, note, override, excludeDuplicates } = req.body;
             if (!Array.isArray(employees) || employees.length === 0) {
                 return res.status(400).json({ error: 'Array of employees required for bulk slot assignment' });
             }
@@ -648,8 +669,46 @@ class SlotsController {
             const existingEmpIds = new Set(existingReqs.map(r => r.employeeId));
             const effectiveTestId = slotRequest.testId || '5004955';
             const toProcess = employees.slice(0, remainingSlots);
+            // Pre-check for duplicate active clearance certificates
+            const duplicatesFound = [];
+            const employeesToAssign = [];
             for (let i = 0; i < toProcess.length; i++) {
                 const item = toProcess[i];
+                const empIdentifier = String(item.employeeNo || item.id || '').trim();
+                let emp = await employeeRepository_1.EmployeeRepository.findByIdOrBadge(empIdentifier);
+                if (emp) {
+                    const elig = await eligibilityService_1.EligibilityService.check(emp.id, effectiveTestId);
+                    const validUntil = elig.previousReport?.validUntil ? new Date(elig.previousReport.validUntil) : null;
+                    const isPostExpiry = Boolean(validUntil && apptDate && new Date(apptDate) >= validUntil);
+                    if (!elig.isEligible && !isPostExpiry && !override) {
+                        duplicatesFound.push({
+                            employeeId: emp.id,
+                            employeeNo: emp.employeeNo,
+                            name: emp.name,
+                            department: emp.department,
+                            eligibility: elig
+                        });
+                        if (excludeDuplicates) {
+                            skippedList.push({
+                                row: i + 1,
+                                employeeNo: emp.employeeNo,
+                                reason: `Active clearance certificate on file (valid until ${validUntil ? validUntil.toISOString().slice(0, 10) : 'active'})`
+                            });
+                            continue;
+                        }
+                    }
+                }
+                employeesToAssign.push(item);
+            }
+            if (duplicatesFound.length > 0 && !override && !excludeDuplicates) {
+                return res.status(409).json({
+                    error: 'DUPLICATE_CERTIFICATE_EXISTS',
+                    message: `${duplicatesFound.length} candidate(s) hold an active clearance certificate.`,
+                    duplicates: duplicatesFound
+                });
+            }
+            for (let i = 0; i < employeesToAssign.length; i++) {
+                const item = employeesToAssign[i];
                 const empIdentifier = String(item.employeeNo || item.id || '').trim();
                 if (!empIdentifier && !item.name) {
                     skippedList.push({ row: i + 1, employeeNo: '', reason: 'Missing badge number and name' });

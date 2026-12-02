@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { SimplifiedClinicPortal } from '../components/clinic/SimplifiedClinicPortal';
 import { MedicalDispatchDashboard } from '../components/dashboard/MedicalDispatchDashboard';
 
 interface ClinicPortalViewProps {
@@ -12,13 +13,43 @@ export const ClinicPortalView: React.FC<ClinicPortalViewProps> = ({
   vendorId,
   onNavigateToTab
 }) => {
+  const [viewMode, setViewMode] = useState<'simplified' | 'advanced'>('simplified');
+
+  if (viewMode === 'advanced') {
+    return (
+      <div className="relative">
+        {/* Return banner for advanced mode */}
+        <div className="bg-primary text-white py-2 px-4 flex items-center justify-between text-xs font-semibold shadow-xs sticky top-0 z-30">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[16px] text-secondary">tune</span>
+            <span>Viewing Advanced Medical Dispatch Dashboard</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setViewMode('simplified')}
+            className="bg-secondary hover:bg-secondary-hover text-white px-3 py-1 rounded-md font-bold text-xs flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+          >
+            <span>← Return to Simplified Clinic Portal</span>
+          </button>
+        </div>
+
+        <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-5">
+          <MedicalDispatchDashboard
+            userRole={userRole}
+            vendorId={vendorId}
+            onNavigateToTab={onNavigateToTab}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-5">
-      <MedicalDispatchDashboard
-        userRole={userRole}
-        vendorId={vendorId}
-        onNavigateToTab={onNavigateToTab}
-      />
-    </div>
+    <SimplifiedClinicPortal
+      userRole={userRole}
+      vendorId={vendorId}
+      onNavigateToTab={onNavigateToTab}
+      onSwitchToAdvanced={() => setViewMode('advanced')}
+    />
   );
 };

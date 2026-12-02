@@ -121,12 +121,15 @@ export const api = {
     vendorId?: string;
     apptDate?: string;
     note?: string;
+    override?: boolean;
   }) => apiClient.post(`/slots/${slotId}/assign-single`, data),
   assignBulkToSlot: (slotId: string, data: {
     employees: Array<{ employeeNo?: string; id?: string; name?: string; department?: string }>;
     vendorId?: string;
     apptDate?: string;
     note?: string;
+    override?: boolean;
+    excludeDuplicates?: boolean;
   }) => apiClient.post(`/slots/${slotId}/assign-bulk`, data),
   unassignFromSlot: (slotId: string, requestId: string) =>
     apiClient.delete(`/slots/${slotId}/assignments/${requestId}`),

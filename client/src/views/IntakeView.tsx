@@ -28,6 +28,7 @@ export const IntakeView: React.FC = () => {
   const [preBookList, setPreBookList] = useState<any[]>([]);
   const [preBookLoading, setPreBookLoading] = useState(false);
   const [preBookSubmitting, setPreBookSubmitting] = useState(false);
+  const [preBookSubmitted, setPreBookSubmitted] = useState(false);
   const [preBookSuccess, setPreBookSuccess] = useState('');
 
   // Single Request State
@@ -41,13 +42,21 @@ export const IntakeView: React.FC = () => {
   const [needByDate, setNeedByDate] = useState('');
   const [note, setNote] = useState('Annual gate pass medical clearance renewal');
   const [submitting, setSubmitting] = useState(false);
+  const [singleSubmitted, setSingleSubmitted] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
+
+  // Duplicate Clearance Warning Modal State
+  const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
+  const [postExpiryDate, setPostExpiryDate] = useState('');
+  const [overrideAuthorized, setOverrideAuthorized] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('Client site turnaround protocol requirement');
 
   // Bulk Upload State
   const [bulkText, setBulkText] = useState('');
   const [bulkRows, setBulkRows] = useState<any[]>([]);
   const [bulkValidating, setBulkValidating] = useState(false);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [bulkSubmitted, setBulkSubmitted] = useState(false);
   const [bulkSuccess, setBulkSuccess] = useState('');
   const [bulkModeTab, setBulkModeTab] = useState<'upload' | 'paste'>('upload');
 
@@ -78,6 +87,7 @@ export const IntakeView: React.FC = () => {
 
   const handlePreBookSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (preBookSubmitting || preBookSubmitted) return;
     if (preBookSlots <= 0) {
       alert('Please enter a valid number of slots (e.g. 50)');
       return;
@@ -96,9 +106,9 @@ export const IntakeView: React.FC = () => {
         note: preBookNote
       });
 
+      setPreBookSubmitted(true);
       setPreBookSuccess(`Successfully submitted pre-booked reservation ${res.data?.slotRequest?.id || 'new'} for ${preBookSlots} workers! Dispatched to Central Medical Team for clinic allocation.`);
       loadPreBookReservations();
-      setTimeout(() => setPreBookSuccess(''), 9000);
     } catch (e: any) {
       alert(`Pre-booking failed: ${e.response?.data?.error || e.message}`);
     } finally {
@@ -148,6 +158,7 @@ export const IntakeView: React.FC = () => {
 
   const handleSearch = async (val: string) => {
     setSearchQuery(val);
+    setSingleSubmitted(false);
     if (val.trim().length >= 2) {
       try {
         const res = await api.searchEmployees(val);
@@ -163,6 +174,7 @@ export const IntakeView: React.FC = () => {
   const handleSelectEmployee = (emp: any) => {
     setSelectedEmployee(emp);
     setSearchResults([]);
+    setSingleSubmitted(false);
     setSearchQuery(`${emp.name} (${emp.employeeNo})`);
     checkEligibilityFor(emp.id, selectedTestId);
   };
@@ -182,6 +194,11 @@ export const IntakeView: React.FC = () => {
     try {
       const res = await api.checkEligibility(empId, testId);
       setEligibility(res.data.eligibility);
+      if (res.data?.eligibility?.previousReport?.validUntil) {
+        const d = new Date(res.data.eligibility.previousReport.validUntil);
+        d.setDate(d.getDate() + 1);
+        setPostExpiryDate(d.toISOString().slice(0, 10));
+      }
     } catch (e) {
       console.error(e);
     }
@@ -194,22 +211,60 @@ export const IntakeView: React.FC = () => {
     }
   };
 
-  const handleSubmitSingle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedEmployee || !selectedTestId) return;
+  const handleSubmitSingle = async (
+    e?: React.FormEvent,
+    options?: { override?: boolean; overrideDate?: string; overrideReason?: string }
+  ) => {
+    if (e) e.preventDefault();
+    if (submitting || singleSubmitted || !selectedEmployee || !selectedTestId) return;
+
+    // Check if duplicate exists and not explicitly overridden
+    if (eligibility && !eligibility.isEligible && !options?.override) {
+      const validUntil = eligibility.previousReport?.validUntil ? new Date(eligibility.previousReport.validUntil) : null;
+      const effectiveDate = options?.overrideDate || needByDate;
+      const isPostExpiry = Boolean(validUntil && effectiveDate && new Date(effectiveDate) >= validUntil);
+
+      if (!isPostExpiry) {
+        // Intercept submission and show Warning Window
+        setIsDuplicateModalOpen(true);
+        return;
+      }
+    }
 
     try {
       setSubmitting(true);
+      const empName = selectedEmployee.name;
+      const empNo = selectedEmployee.employeeNo;
+      const finalNeedByDate = options?.overrideDate || needByDate;
+      const finalNote = options?.overrideReason
+        ? `[Site: ${clientSite}] [OVERRIDE EXCEPTION: ${options.overrideReason}] ${note}`
+        : `[Site: ${clientSite}] ${note}`;
+
       const res = await api.createRequest({
         employeeId: selectedEmployee.id,
         testId: selectedTestId,
-        needByDate: needByDate || undefined,
-        note: `[Site: ${clientSite}] ${note}`
+        needByDate: finalNeedByDate || undefined,
+        note: finalNote,
+        override: Boolean(options?.override || (eligibility && !eligibility.isEligible))
       });
-      setSuccessMessage(`Medical Request #${res.data.request.id} successfully queued for Central Team clinic triage!`);
-      setTimeout(() => setSuccessMessage(''), 9000);
+      setSingleSubmitted(true);
+      setIsDuplicateModalOpen(false);
+      setOverrideAuthorized(false);
+      setSuccessMessage(
+        `Medical Request #${res.data.request.id} for ${empName} (${empNo}) successfully queued for Central Team clinic triage!`
+      );
+      // Reset selected employee and search to prevent duplicate submissions
+      setSelectedEmployee(null);
+      setSearchQuery('');
+      setSearchResults([]);
+      setEligibility(null);
+      setNeedByDate('');
     } catch (e: any) {
-      alert(`Submission failed: ${e.response?.data?.error || e.message}`);
+      if (e.response?.status === 409) {
+        setIsDuplicateModalOpen(true);
+      } else {
+        alert(`Submission failed: ${e.response?.data?.error || e.message}`);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -275,6 +330,7 @@ export const IntakeView: React.FC = () => {
   };
 
   const processExcelFile = async (file: File) => {
+    setBulkSubmitted(false);
     const validExtensions = ['.xlsx', '.xls', '.csv'];
     const hasValidExt = validExtensions.some(ext => file.name.toLowerCase().endsWith(ext));
     if (!hasValidExt) {
@@ -439,6 +495,7 @@ export const IntakeView: React.FC = () => {
   // Bulk Upload Parsing from Clipboard Text
   const handleParseBulk = async () => {
     if (!bulkText.trim()) return;
+    setBulkSubmitted(false);
 
     const lines = bulkText.trim().split('\n');
     const rowObjects = [];
@@ -461,6 +518,7 @@ export const IntakeView: React.FC = () => {
   };
 
   const handleSubmitBulk = async () => {
+    if (bulkSubmitting || bulkSubmitted) return;
     const validRows = bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN');
     if (validRows.length === 0) {
       alert('No valid rows ready to submit.');
@@ -477,10 +535,17 @@ export const IntakeView: React.FC = () => {
       }));
 
       const res = await api.bulkCreateRequests(payload);
+      setBulkSubmitted(true);
       setBulkSuccess(`Successfully uploaded and queued ${res.data.count} medical clearance requests to Central Team!`);
       setBulkRows([]);
       setBulkText('');
-      setTimeout(() => setBulkSuccess(''), 9000);
+      setUploadedFileName('');
+      setUploadedFileSize('');
+      setUploadError('');
+      setCustomBatchName('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     } catch (e: any) {
       alert(`Bulk submission failed: ${e.response?.data?.error || e.message}`);
     } finally {
@@ -570,22 +635,78 @@ export const IntakeView: React.FC = () => {
       </div>
 
       {successMessage && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between shadow-2xs">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs animate-in fade-in duration-200">
           <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-emerald-600 text-[20px]">check_circle</span>
-            <span className="font-semibold">{successMessage}</span>
+            <span className="material-symbols-outlined text-emerald-600 text-[22px]">check_circle</span>
+            <div>
+              <span className="font-bold block">{successMessage}</span>
+              <span className="text-[11px] text-emerald-700">Dispatched to Central Medical Team &bull; Duplicate submissions prevented</span>
+            </div>
           </div>
-          <span className="text-emerald-700 font-bold text-[11px]">QUEUED FOR CLINIC ALLOCATION</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('batches');
+                loadBatches();
+              }}
+              className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 font-bold text-xs hover:bg-emerald-100/50 transition-colors cursor-pointer"
+            >
+              View in Batches
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSuccessMessage('');
+                setSingleSubmitted(false);
+                setSelectedEmployee(null);
+                setSearchQuery('');
+                setSearchResults([]);
+                setEligibility(null);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors cursor-pointer"
+            >
+              + Submit Another Employee
+            </button>
+          </div>
         </div>
       )}
 
       {bulkSuccess && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between shadow-2xs">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs animate-in fade-in duration-200">
           <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-emerald-600 text-[20px]">done_all</span>
-            <span className="font-semibold">{bulkSuccess}</span>
+            <span className="material-symbols-outlined text-emerald-600 text-[22px]">done_all</span>
+            <div>
+              <span className="font-bold block">{bulkSuccess}</span>
+              <span className="text-[11px] text-emerald-700">Batch queued to Central Medical Team &bull; Duplicate submissions prevented</span>
+            </div>
           </div>
-          <span className="text-emerald-700 font-bold text-[11px]">DISPATCHED TO CENTRAL TEAM</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('batches');
+                loadBatches();
+              }}
+              className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 font-bold text-xs hover:bg-emerald-100/50 transition-colors cursor-pointer"
+            >
+              View in Batches
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBulkSuccess('');
+                setBulkSubmitted(false);
+                setBulkRows([]);
+                setBulkText('');
+                setUploadedFileName('');
+                setUploadedFileSize('');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors cursor-pointer"
+            >
+              + Upload Another File
+            </button>
+          </div>
         </div>
       )}
 
@@ -761,9 +882,21 @@ export const IntakeView: React.FC = () => {
                     <span><strong>Eligible for Clearance:</strong> {eligibility.message}</span>
                   </div>
                 ) : (
-                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[18px] text-amber-600">warning</span>
-                    <span><strong>Duplicate Warning:</strong> {eligibility.message}</span>
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start justify-between gap-3 shadow-2xs">
+                    <div className="flex items-start gap-2.5">
+                      <span className="material-symbols-outlined text-[20px] text-amber-600 shrink-0 mt-0.5">warning</span>
+                      <div>
+                        <div className="font-bold text-amber-900">Duplicate Warning: Active Certificate On File</div>
+                        <div className="text-amber-800 mt-0.5">{eligibility.message}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsDuplicateModalOpen(true)}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs whitespace-nowrap shadow-xs cursor-pointer transition-colors"
+                    >
+                      Review Expiry &amp; Options
+                    </button>
                   </div>
                 )}
               </div>
@@ -772,19 +905,35 @@ export const IntakeView: React.FC = () => {
             {/* Footer Row */}
             <div className="mt-5 pt-4 border-t border-[#EEF1F4] flex items-center justify-between flex-wrap gap-3">
               <span className="text-xs text-[#5A6472]">
-                {!selectedEmployee ? 'Select an employee to enable submit' : 'Ready to submit for triage'}
+                {singleSubmitted
+                  ? 'Request submitted successfully! Search or select another employee to submit again.'
+                  : !selectedEmployee
+                  ? 'Select an employee to enable submit'
+                  : 'Ready to submit for triage'}
               </span>
               <button
                 type="button"
-                disabled={submitting || !selectedEmployee}
+                disabled={submitting || singleSubmitted || !selectedEmployee}
                 onClick={handleSubmitSingle}
                 className={`px-5 py-2.5 rounded-lg text-[13px] font-semibold transition-all min-h-[44px] ${
-                  submitting || !selectedEmployee
+                  submitting || singleSubmitted || !selectedEmployee
                     ? 'bg-[#E6EBF0] text-[#5A6472] cursor-not-allowed'
                     : 'bg-secondary hover:bg-secondary-hover text-white shadow-xs cursor-pointer'
                 }`}
               >
-                {submitting ? 'Submitting...' : 'Submit request'}
+                {submitting ? (
+                  <span className="flex items-center gap-2">
+                    <span className="h-3.5 w-3.5 border-2 border-slate-400 border-t-slate-700 rounded-full animate-spin"></span>
+                    <span>Submitting...</span>
+                  </span>
+                ) : singleSubmitted ? (
+                  <span className="flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
+                    <span>Request Submitted</span>
+                  </span>
+                ) : (
+                  'Submit request'
+                )}
               </button>
             </div>
           </div>
@@ -1075,11 +1224,27 @@ export const IntakeView: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    disabled={bulkSubmitting || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0}
+                    disabled={bulkSubmitting || bulkSubmitted || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0}
                     onClick={handleSubmitBulk}
-                    className="bg-secondary hover:bg-orange-600 text-white font-bold text-xs px-6 py-2 rounded-xl shadow-sm transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    className={`font-bold text-xs px-6 py-2 rounded-xl shadow-sm transition-all flex items-center gap-2 ${
+                      bulkSubmitting || bulkSubmitted || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-secondary hover:bg-orange-600 text-white cursor-pointer'
+                    }`}
                   >
-                    {bulkSubmitting ? 'Uploading...' : 'Submit Valid Requests'}
+                    {bulkSubmitting ? (
+                      <>
+                        <span className="h-3.5 w-3.5 border-2 border-slate-400 border-t-slate-700 rounded-full animate-spin"></span>
+                        <span>Uploading Batch...</span>
+                      </>
+                    ) : bulkSubmitted ? (
+                      <>
+                        <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
+                        <span>Batch Submitted</span>
+                      </>
+                    ) : (
+                      'Submit Valid Requests'
+                    )}
                   </button>
                 </div>
               </div>
@@ -1181,7 +1346,10 @@ export const IntakeView: React.FC = () => {
                     min="1"
                     max="500"
                     value={preBookSlots}
-                    onChange={(e) => setPreBookSlots(Math.max(1, parseInt(e.target.value) || 1))}
+                    onChange={(e) => {
+                      setPreBookSlots(Math.max(1, parseInt(e.target.value) || 1));
+                      setPreBookSubmitted(false);
+                    }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-secondary focus:bg-white"
                   />
                   <span className="text-[10px] text-slate-400 mt-1 block">e.g. 50 workers for upcoming turnaround</span>
@@ -1196,6 +1364,7 @@ export const IntakeView: React.FC = () => {
                     onChange={(e) => {
                       const tid = e.target.value;
                       setPreBookTestId(tid);
+                      setPreBookSubmitted(false);
                       const found = tests.find(t => t.id === tid);
                       if (found) setPreBookTitle(found.name);
                     }}
@@ -1221,7 +1390,10 @@ export const IntakeView: React.FC = () => {
                   </label>
                   <select
                     value={preBookDept}
-                    onChange={(e) => setPreBookDept(e.target.value)}
+                    onChange={(e) => {
+                      setPreBookDept(e.target.value);
+                      setPreBookSubmitted(false);
+                    }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
                   >
                     <option value="PMTA">PMTA</option>
@@ -1243,7 +1415,10 @@ export const IntakeView: React.FC = () => {
                   <input
                     type="text"
                     value={preBookPlant}
-                    onChange={(e) => setPreBookPlant(e.target.value)}
+                    onChange={(e) => {
+                      setPreBookPlant(e.target.value);
+                      setPreBookSubmitted(false);
+                    }}
                     placeholder="e.g. Sadara Complex (Jubail) or Yanpet Petrochemical"
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
                   />
@@ -1256,7 +1431,10 @@ export const IntakeView: React.FC = () => {
                   <input
                     type="date"
                     value={preBookNeedBy}
-                    onChange={(e) => setPreBookNeedBy(e.target.value)}
+                    onChange={(e) => {
+                      setPreBookNeedBy(e.target.value);
+                      setPreBookSubmitted(false);
+                    }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
                   />
                 </div>
@@ -1269,25 +1447,65 @@ export const IntakeView: React.FC = () => {
                 <textarea
                   rows={2}
                   value={preBookNote}
-                  onChange={(e) => setPreBookNote(e.target.value)}
+                  onChange={(e) => {
+                    setPreBookNote(e.target.value);
+                    setPreBookSubmitted(false);
+                  }}
                   placeholder="e.g. Turnaround crew mobilization; final Iqama numbers will be provided once contractor gate pass list is confirmed."
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
                 ></textarea>
               </div>
 
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center justify-between pt-2 flex-wrap gap-3">
                 <span className="text-xs text-slate-400">
-                  Request will be routed to the <strong>Central Medical Team</strong> queue for clinic assignment.
+                  {preBookSubmitted
+                    ? 'Reservation successfully submitted! Click "+ New Reservation" or edit fields to book another.'
+                    : 'Request will be routed to the Central Medical Team queue for clinic assignment.'}
                 </span>
 
-                <button
-                  type="submit"
-                  disabled={preBookSubmitting}
-                  className="bg-secondary hover:bg-secondary-hover text-white font-bold text-xs px-6 py-2.5 rounded-xl shadow-sm transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <span className="material-symbols-outlined text-[16px]">send</span>
-                  <span>{preBookSubmitting ? 'Submitting Reservation...' : `Submit ${preBookSlots}-Slot Request to Central Team`}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {preBookSubmitted && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreBookSubmitted(false);
+                        setPreBookSuccess('');
+                        setPreBookNote('');
+                        setPreBookSlots(50);
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">add_circle</span>
+                      <span>+ New Reservation</span>
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={preBookSubmitting || preBookSubmitted || preBookSlots <= 0}
+                    className={`font-bold text-xs px-6 py-2.5 rounded-xl shadow-sm transition-all flex items-center gap-2 ${
+                      preBookSubmitting || preBookSubmitted || preBookSlots <= 0
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-secondary hover:bg-secondary-hover text-white cursor-pointer'
+                    }`}
+                  >
+                    {preBookSubmitting ? (
+                      <>
+                        <span className="h-3.5 w-3.5 border-2 border-slate-400 border-t-slate-700 rounded-full animate-spin"></span>
+                        <span>Submitting Reservation...</span>
+                      </>
+                    ) : preBookSubmitted ? (
+                      <>
+                        <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
+                        <span>Reservation Submitted</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="material-symbols-outlined text-[16px]">send</span>
+                        <span>Submit {preBookSlots}-Slot Request to Central Team</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -1578,6 +1796,207 @@ export const IntakeView: React.FC = () => {
         report={selectedPdfReport}
         onClose={() => setSelectedPdfReport(null)}
       />
+
+      {/* Duplicate Clearance Warning Modal (Single Employee Request) */}
+      {isDuplicateModalOpen && eligibility && selectedEmployee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden animate-scaleIn">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-amber-500 to-orange-500 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center font-bold">
+                  <span className="material-symbols-outlined text-[24px] text-white">warning</span>
+                </div>
+                <div>
+                  <h3 className="font-bold text-base leading-tight">Active Medical Clearance Exists</h3>
+                  <p className="text-xs text-amber-100 mt-0.5">Duplicate clearance verification &amp; scheduling options</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDuplicateModalOpen(false)}
+                className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4 text-xs text-slate-700">
+              {/* Employee Summary Card */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-slate-900 text-sm">{selectedEmployee.name}</div>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-bold text-[10px] uppercase tracking-wider">
+                    Active Clearance Record
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 mt-2 text-slate-600 text-[11px]">
+                  <div><span className="text-slate-400">SAP ID:</span> <strong className="text-slate-800">{selectedEmployee.employeeNo}</strong></div>
+                  <div><span className="text-slate-400">Iqama:</span> <strong className="text-slate-800">{selectedEmployee.iqamaId || selectedEmployee.nationalId || '—'}</strong></div>
+                  <div><span className="text-slate-400">Department:</span> <strong className="text-slate-800">{selectedEmployee.department || '—'}</strong></div>
+                  <div><span className="text-slate-400">Plant / Site:</span> <strong className="text-slate-800">{selectedEmployee.division || clientSite}</strong></div>
+                </div>
+              </div>
+
+              {/* Certificate Details Card */}
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                <div className="font-bold text-amber-900 mb-2 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[16px] text-amber-600">verified</span>
+                  <span>Existing Clearance Certificate On File</span>
+                </div>
+                <div className="space-y-1.5 text-[11px] text-amber-950">
+                  <div className="flex justify-between">
+                    <span className="text-amber-800">Medical Test:</span>
+                    <strong>{eligibility.previousReport?.testName || tests.find(t => t.id === selectedTestId)?.name || 'Medical Examination'}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-amber-800">Certificate / Report ID:</span>
+                    <strong className="font-mono">{eligibility.previousReport?.reportId || 'REP-ACTIVE'}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-amber-800">Issuing Clinic:</span>
+                    <strong>{eligibility.previousReport?.vendorName || 'Arrazi Medical Center'}</strong>
+                  </div>
+                  <div className="flex justify-between border-t border-amber-200/80 pt-1.5">
+                    <span className="text-amber-800">Valid Until:</span>
+                    <strong className="text-amber-900">
+                      {eligibility.previousReport?.validUntil
+                        ? new Date(eligibility.previousReport.validUntil).toISOString().slice(0, 10)
+                        : '—'}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-amber-800">Validity Remaining:</span>
+                    <strong className="text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded text-[10px]">
+                      {eligibility.previousReport?.daysRemaining != null
+                        ? `${eligibility.previousReport.daysRemaining} days remaining`
+                        : 'Active Valid'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Notice Question */}
+              <div className="text-[11.5px] text-slate-700 leading-relaxed bg-amber-50/40 p-3 rounded-lg border border-amber-200/70">
+                <p>
+                  <strong>This person already has an active clearance certificate on file.</strong> Do you still want to proceed with this test request?
+                </p>
+                <p className="mt-1 text-slate-500 text-[11px]">
+                  In cases where certificate expiry is approaching, requests should be scheduled for dates <strong>on or after the expiry date</strong> to avoid duplicate clinic costs.
+                </p>
+              </div>
+
+              {/* Option A: Schedule on/after expiry */}
+              <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2">
+                <div className="font-bold text-emerald-950 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-emerald-600">event_available</span>
+                    <span>Option A: Schedule on / after Expiry Date</span>
+                  </span>
+                  <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-100 px-1.5 py-0.5 rounded">Recommended</span>
+                </div>
+                <p className="text-[11px] text-emerald-800">
+                  Select a mobilization date on or after current expiry (
+                  <strong>
+                    {eligibility.previousReport?.validUntil
+                      ? new Date(eligibility.previousReport.validUntil).toISOString().slice(0, 10)
+                      : 'expiry'}
+                  </strong>
+                  ):
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="date"
+                    min={
+                      eligibility.previousReport?.validUntil
+                        ? new Date(eligibility.previousReport.validUntil).toISOString().slice(0, 10)
+                        : undefined
+                    }
+                    value={postExpiryDate}
+                    onChange={(e) => setPostExpiryDate(e.target.value)}
+                    className="flex-1 bg-white border border-emerald-300 rounded-lg p-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={!postExpiryDate || submitting}
+                    onClick={() =>
+                      handleSubmitSingle(undefined, {
+                        override: true,
+                        overrideDate: postExpiryDate,
+                        overrideReason: 'Scheduled on/after certificate expiry date'
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    Confirm &amp; Schedule
+                  </button>
+                </div>
+              </div>
+
+              {/* Option B: Immediate Emergency Override */}
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    id="chk-override-intake"
+                    checked={overrideAuthorized}
+                    onChange={(e) => setOverrideAuthorized(e.target.checked)}
+                    className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 mt-0.5 cursor-pointer"
+                  />
+                  <label htmlFor="chk-override-intake" className="font-semibold text-slate-800 cursor-pointer">
+                    Option B: Authorize Early Re-Test (Site / Turnaround Exception)
+                  </label>
+                </div>
+                {overrideAuthorized && (
+                  <div className="space-y-2 pt-1 pl-5">
+                    <p className="text-[11px] text-slate-600">
+                      Specify the justification required by the central medical audit team:
+                    </p>
+                    <select
+                      value={overrideReason}
+                      onChange={(e) => setOverrideReason(e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    >
+                      <option value="Client site turnaround protocol requirement">Client site turnaround protocol requirement</option>
+                      <option value="Early gate pass audit & safety re-qualification">Early gate pass audit &amp; safety re-qualification</option>
+                      <option value="Craft / role transfer requiring new baseline">Craft / role transfer requiring new baseline</option>
+                      <option value="Contractual renewal requirement">Contractual renewal requirement</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() =>
+                        handleSubmitSingle(undefined, {
+                          override: true,
+                          overrideReason
+                        })
+                      }
+                      className="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                    >
+                      Authorize Early Re-Test &amp; Submit
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+              <span className="text-[11px] text-slate-500">
+                Cancel to maintain candidate's current active certificate.
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsDuplicateModalOpen(false)}
+                className="px-4 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
+              >
+                Cancel &amp; Keep Existing Certificate
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pre-Booked Slot Workforce Assignment Modal */}
       {assigningSlotId && (

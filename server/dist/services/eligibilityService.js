@@ -50,7 +50,9 @@ class EligibilityService {
                     testDate: latestReport.testDate,
                     validUntil: latestReport.validUntil,
                     result: latestReport.result,
-                    vendorName: latestReport.vendor.name
+                    vendorName: latestReport.vendor.name,
+                    testName: test.name,
+                    daysRemaining: diffDays
                 }
             };
         }
@@ -65,7 +67,9 @@ class EligibilityService {
                     testDate: latestReport.testDate,
                     validUntil: latestReport.validUntil,
                     result: latestReport.result,
-                    vendorName: latestReport.vendor.name
+                    vendorName: latestReport.vendor.name,
+                    testName: test.name,
+                    daysRemaining: diffDays
                 }
             };
         }
@@ -80,7 +84,9 @@ class EligibilityService {
                 testDate: latestReport.testDate,
                 validUntil: latestReport.validUntil,
                 result: latestReport.result,
-                vendorName: latestReport.vendor.name
+                vendorName: latestReport.vendor.name,
+                testName: test.name,
+                daysRemaining: diffDays
             }
         };
     }

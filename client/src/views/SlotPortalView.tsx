@@ -230,7 +230,9 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
         if (res.data.slotExpiryDays) setSlotExpiryDays(res.data.slotExpiryDays);
         if (res.data.expiredCount !== undefined) setExpiredCount(res.data.expiredCount);
 
-        // Initialize dynamic 4-column layout matching screenshot (Ar Raji, Badr Al Khaleej, Dina, Gulf Asian)
+        // Initialize dynamic column layout:
+        // If allocations are already confirmed/saved (> 0 slots), ONLY display the allocated clinics.
+        // Do NOT resurrect removed clinics (or 0-slot clinics) on reload.
         const initialRowsMap: Record<string, AllocationRow[]> = {};
         const primaryClinicIds = ['V4', 'V1', 'V5', 'V2'];
 
@@ -247,18 +249,30 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
             });
           }
 
-          // Build row list starting with the 4 primary clinics
-          const rows: AllocationRow[] = primaryClinicIds.map(vId => ({
-            vendorId: vId,
-            slots: allocMap[vId] || 0
-          }));
+          const hasConfirmedAllocations = Object.values(allocMap).some(s => s > 0);
+          let rows: AllocationRow[] = [];
 
-          // If there are other clinics with allocations not in primaryClinicIds, append them
-          Object.entries(allocMap).forEach(([vId, slots]) => {
-            if (!primaryClinicIds.includes(vId) && slots > 0) {
-              rows.push({ vendorId: vId, slots });
-            }
-          });
+          if (hasConfirmedAllocations) {
+            // Only include clinics that have active allocated slots (> 0)
+            primaryClinicIds.forEach(vId => {
+              if ((allocMap[vId] || 0) > 0) {
+                rows.push({ vendorId: vId, slots: allocMap[vId] });
+              }
+            });
+            Object.entries(allocMap).forEach(([vId, slots]) => {
+              if (!primaryClinicIds.includes(vId) && slots > 0) {
+                rows.push({ vendorId: vId, slots });
+              }
+            });
+          }
+
+          // Fallback to primary clinics template if brand new or unallocated
+          if (rows.length === 0) {
+            rows = primaryClinicIds.map(vId => ({
+              vendorId: vId,
+              slots: allocMap[vId] || 0
+            }));
+          }
 
           initialRowsMap[req.id] = rows;
         });
@@ -458,6 +472,7 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
   // Submit Pre-Book Request (e.g. 50 slots for undecided employees)
   const handleSubmitPreBook = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingPreBook) return;
     if (newSlots <= 0) {
       alert('Please enter a valid number of slots (e.g. 50)');
       return;
@@ -858,7 +873,15 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                     {isExpanded && (
                       <div className="border-t border-[#EEF1F4] bg-[#FAFBFD] p-5 space-y-4 animate-in fade-in-50 duration-150">
                         {/* Clinic Input Grid */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3 pt-1">
+                        <div className={`grid gap-3 pt-1 ${
+                          currentRows.length === 1
+                            ? 'grid-cols-1 sm:grid-cols-1 max-w-sm'
+                            : currentRows.length === 2
+                            ? 'grid-cols-1 sm:grid-cols-2'
+                            : currentRows.length === 3
+                            ? 'grid-cols-2 sm:grid-cols-3'
+                            : 'grid-cols-2 sm:grid-cols-4'
+                        }`}>
                           {currentRows.map((row, colIndex) => {
                             const clinicObj = allClinics.find((c) => c.id === row.vendorId);
                             return (
@@ -886,11 +909,11 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                                   >
                                     All {req.requestedSlots} here
                                   </button>
-                                  {currentRows.length > 2 && (
+                                  {currentRows.length > 1 && (
                                     <button
                                       type="button"
                                       onClick={() => handleRemoveClinicRow(req.id, colIndex)}
-                                      className="hover:text-red-600 cursor-pointer"
+                                      className="hover:text-red-600 font-medium cursor-pointer"
                                       title="Remove this clinic column"
                                     >
                                       Remove
