@@ -261,10 +261,16 @@ export class ReportsController {
         return res.status(400).json({ error: 'No PDF files uploaded. Please upload a folder or select PDF files.' });
       }
 
-      const { vendorId, testId, testDate, validityMonths } = req.body;
+      const { vendorId, testId, testDate, validityMonths, result: reqResult } = req.body;
       const clinicVendorId = (req.user?.role === 'CLINIC' && req.user.vendorId) ? req.user.vendorId : (vendorId || 'V1');
       const issueDate = testDate ? new Date(testDate) : new Date();
       const months = Number(validityMonths || 24);
+      const effectiveResult: ReportResult =
+        reqResult === 'UNFIT'
+          ? ReportResult.UNFIT
+          : reqResult === 'CONDITIONAL'
+          ? ReportResult.CONDITIONAL
+          : ReportResult.FIT;
 
       let validUntil = new Date(issueDate);
       validUntil.setMonth(validUntil.getMonth() + months);
@@ -317,23 +323,37 @@ export class ReportsController {
           }
         }
 
-        // Otherwise extract candidate Iqama number from filename or explicit employee identifier
+        // Otherwise extract candidate SAP ID or Iqama number from filename
         if (!employee) {
           const ext = path.extname(file.originalname);
-          const baseName = path.basename(file.originalname, ext);
-          const tenDigitMatch = baseName.match(/\b\d{10}\b/);
-          if (!iqamaCandidate) {
-            iqamaCandidate = tenDigitMatch ? tenDigitMatch[0] : baseName.trim();
+          const baseName = path.basename(file.originalname, ext).trim();
+          const tenDigitMatch = baseName.match(/\d{10}/);
+          const sapDigitMatch = baseName.match(/\d{6,9}/);
+
+          const candidateIdentifiers: string[] = [];
+          if (iqamaCandidate) candidateIdentifiers.push(iqamaCandidate);
+          if (baseName) candidateIdentifiers.push(baseName);
+          if (sapDigitMatch && !candidateIdentifiers.includes(sapDigitMatch[0])) {
+            candidateIdentifiers.push(sapDigitMatch[0]);
+          }
+          if (tenDigitMatch && !candidateIdentifiers.includes(tenDigitMatch[0])) {
+            candidateIdentifiers.push(tenDigitMatch[0]);
           }
 
-          // Search for matching employee by iqamaId or employeeNo via Data Tier
-          employee = await EmployeeRepository.findByIdOrBadge(iqamaCandidate);
+          for (const candidateId of candidateIdentifiers) {
+            employee = await EmployeeRepository.findByIdOrBadge(candidateId);
+            if (employee) {
+              iqamaCandidate = candidateId;
+              break;
+            }
+          }
 
           if (!employee) {
+            const displayId = sapDigitMatch?.[0] || tenDigitMatch?.[0] || baseName;
             unmatched.push({
               fileName: file.originalname,
-              extractedIqama: iqamaCandidate,
-              reason: `No employee registered with Iqama or Badge ID "${iqamaCandidate}"`
+              extractedIqama: displayId,
+              reason: `No employee registered with SAP ID or Iqama "${displayId}"`
             });
             continue;
           }
@@ -376,8 +396,8 @@ export class ReportsController {
             testDate: issueDate,
             validUntil,
             fileUrl: relativeUrl,
-            result: ReportResult.FIT,
-            remarks: `Official PDF Certificate Uploaded [Iqama: ${employee.iqamaId || iqamaCandidate}]`
+            result: effectiveResult,
+            remarks: `Official PDF Certificate Uploaded [SAP ID: ${employee.employeeNo || iqamaCandidate}]`
           },
           {
             vendorId: clinicVendorId,
@@ -385,8 +405,8 @@ export class ReportsController {
             testDate: issueDate,
             validUntil,
             fileUrl: relativeUrl,
-            result: ReportResult.FIT,
-            remarks: `Official PDF Certificate Uploaded [Iqama: ${employee.iqamaId || iqamaCandidate}]`
+            result: effectiveResult,
+            remarks: `Official PDF Certificate Uploaded [SAP ID: ${employee.employeeNo || iqamaCandidate}]`
           }
         );
 

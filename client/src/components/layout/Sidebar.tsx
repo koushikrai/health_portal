@@ -31,6 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'slots', label: 'Slot Allocation Queue', icon: 'calendar_month', badge: 'Quota', allowedRoles: ['CENTRAL', 'ADMIN'] },
     { id: 'requests', label: 'Requests Queue', icon: 'assignment', badge: 'Active', allowedRoles: ['HR', 'REQUESTER', 'CENTRAL', 'ADMIN'] },
     { id: 'reports', label: 'Medical Clearance', icon: 'verified_user', allowedRoles: ['HR', 'REQUESTER', 'CENTRAL', 'ADMIN'] },
+    { id: 'report-updates', label: 'Report Updates', icon: 'fact_check', allowedRoles: ['HR', 'REQUESTER', 'CENTRAL', 'ADMIN'] },
     { id: 'clinic', label: 'Clinic Portal', icon: 'local_hospital', allowedRoles: ['CLINIC', 'ADMIN'] },
     { id: 'finance', label: 'Invoice Clearance', icon: 'receipt_long', allowedRoles: ['FINANCE', 'ADMIN'] },
     { id: 'rates', label: 'Rates & Wage Bands', icon: 'calculate', allowedRoles: ['CENTRAL', 'FINANCE', 'ADMIN'] },

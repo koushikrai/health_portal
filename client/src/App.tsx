@@ -10,6 +10,7 @@ import { ClinicPortalView } from './views/ClinicPortalView';
 import { InvoiceClearanceView } from './views/InvoiceClearanceView';
 import { AuditLogView } from './views/AuditLogView';
 import { ReportsView } from './views/ReportsView';
+import { ReportUpdatesView } from './views/ReportUpdatesView';
 import { RatesView } from './views/RatesView';
 import { LoginView } from './views/LoginView';
 import { AdminView } from './views/AdminView';
@@ -26,17 +27,17 @@ export interface RoleConfig {
 
 export const ROLE_CONFIGS: Record<string, RoleConfig> = {
   HR: {
-    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports'],
+    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports', 'report-updates'],
     defaultTab: 'dashboard',
     label: 'HR Coordinator'
   },
   REQUESTER: {
-    allowedTabs: ['dashboard', 'intake', 'requests', 'reports'],
+    allowedTabs: ['dashboard', 'intake', 'requests', 'reports', 'report-updates'],
     defaultTab: 'intake',
     label: 'HSE Coordinator'
   },
   CENTRAL: {
-    allowedTabs: ['slots', 'requests', 'reports', 'rates', 'suppliers', 'dashboard', 'audit'],
+    allowedTabs: ['slots', 'requests', 'reports', 'report-updates', 'rates', 'suppliers', 'dashboard', 'audit'],
     defaultTab: 'slots',
     label: 'Central Medical Team'
   },
@@ -51,7 +52,7 @@ export const ROLE_CONFIGS: Record<string, RoleConfig> = {
     label: 'Finance Controller'
   },
   ADMIN: {
-    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports', 'clinic', 'finance', 'rates', 'suppliers', 'audit', 'admin'],
+    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports', 'report-updates', 'clinic', 'finance', 'rates', 'suppliers', 'audit', 'admin'],
     defaultTab: 'admin',
     label: 'System Administrator'
   }
@@ -193,6 +194,7 @@ export function App() {
     intake: 'New Request',
     requests: 'Requests Queue',
     reports: 'Report Library',
+    'report-updates': 'Report Updates',
     slots: 'Medical Slot Portal',
     clinic: 'Clinic Portal',
     finance: 'Invoice Clearance',
@@ -255,6 +257,7 @@ export function App() {
               <Route path="/intake" element={<IntakeView />} />
               <Route path="/requests" element={<RequestsQueueView userRole={userRole} />} />
               <Route path="/reports" element={<ReportsView />} />
+              <Route path="/report-updates" element={<ReportUpdatesView />} />
               <Route path="/slots" element={<SlotPortalView userRole={userRole} userName={userName} onSwitchRole={handleSwitchRole} />} />
               <Route
                 path="/clinic"

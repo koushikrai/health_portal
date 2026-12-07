@@ -62,15 +62,15 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
   // Navigation View State: 'dash' | 'sets' | 'set' | 'reps'
   const [view, setView] = useState<'dash' | 'sets' | 'set' | 'reps'>('dash');
   const [currentSetId, setCurrentSetId] = useState<string | null>(null);
-  const [setFilter, setSetFilter] = useState<'All' | 'Pending' | 'In progress' | 'Completed'>('All');
-  const [activeEmpIndex, setActiveEmpIndex] = useState<number | null>(null);
+  const [setFilter, setSetFilter] = useState<'All' | 'Pending' | 'Completed'>('All');
 
   // Search Queries
   const [searchQuery, setSearchQuery] = useState('');
   const [candidateSearchQuery, setCandidateSearchQuery] = useState('');
 
-  // Clinics and Requests Live State
+  // Clinics, Tests & Requests Live State
   const [clinics, setClinics] = useState<any[]>([]);
+  const [testsList, setTestsList] = useState<any[]>([]);
   const [selectedVendorId, setSelectedVendorId] = useState<string>(vendorId || 'V2');
   const [loading, setLoading] = useState<boolean>(true);
   const [requests, setRequests] = useState<any[]>([]);
@@ -79,34 +79,49 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
   const [selectedPdfReport, setSelectedPdfReport] = useState<any>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<any>(null);
 
-  // Drawer Edit Form State
-  const [drawerRes, setDrawerRes] = useState<Record<string, CandidateTestResult>>({});
-  const [drawerFit, setDrawerFit] = useState<'' | 'Fit' | 'Fit with restrictions' | 'Unfit'>('');
-  const [drawerNotes, setDrawerNotes] = useState<string>('');
-  const [drawerPdf, setDrawerPdf] = useState<{ name: string; url: string } | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [drawerError, setDrawerError] = useState<string>('');
-  const [savingAction, setSavingAction] = useState<boolean>(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Direct Inline Single-Row PDF Upload & Fitness State (No Conduct Modal)
+  const [uploadingRowId, setUploadingRowId] = useState<string | null>(null);
+  const [savingFitnessRowId, setSavingFitnessRowId] = useState<string | null>(null);
+  const [rowFitnessMap, setRowFitnessMap] = useState<Record<string, 'FIT' | 'CONDITIONAL' | 'UNFIT' | ''>>({});
+  const [uploadBanner, setUploadBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const singleFileInputRef = useRef<HTMLInputElement>(null);
+  const uploadTargetRef = useRef<SetCandidate | null>(null);
 
-  // 1. Load Master Clinics on Mount
+  // Bulk PDF Report Upload State (SAP ID Auto-Matching)
+  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState<boolean>(false);
+  const [selectedPdfFiles, setSelectedPdfFiles] = useState<File[]>([]);
+  const [bulkTestId, setBulkTestId] = useState<string>('5004955');
+  const [bulkIssueDate, setBulkIssueDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [bulkValidityMonths, setBulkValidityMonths] = useState<number>(24);
+  const [bulkResult, setBulkResult] = useState<'FIT' | 'CONDITIONAL' | 'UNFIT'>('FIT');
+  const [uploadingBulk, setUploadingBulk] = useState<boolean>(false);
+  const [bulkUploadResult, setBulkUploadResult] = useState<any>(null);
+  const bulkFilesInputRef = useRef<HTMLInputElement>(null);
+  const bulkFolderInputRef = useRef<HTMLInputElement>(null);
+
+  // 1. Load Master Clinics & Tests on Mount
   useEffect(() => {
     fetchClinics();
   }, []);
 
   const fetchClinics = async () => {
     try {
-      const res = await api.getClinics();
-      if (res.data?.clinics && Array.isArray(res.data.clinics)) {
-        setClinics(res.data.clinics);
-        if (!vendorId && res.data.clinics.length > 0) {
-          // Default to clinic with requests or first clinic
-          const gamc = res.data.clinics.find((c: any) => c.code === 'GAMC' || c.id === 'V2');
-          setSelectedVendorId(gamc ? gamc.id : res.data.clinics[0].id);
+      const [clinicsRes, testsRes] = await Promise.all([api.getClinics(), api.getTests()]);
+      if (clinicsRes.data?.clinics && Array.isArray(clinicsRes.data.clinics)) {
+        setClinics(clinicsRes.data.clinics);
+        if (!vendorId && clinicsRes.data.clinics.length > 0) {
+          const gamc = clinicsRes.data.clinics.find((c: any) => c.code === 'GAMC' || c.id === 'V2');
+          setSelectedVendorId(gamc ? gamc.id : clinicsRes.data.clinics[0].id);
+        }
+      }
+      if (testsRes.data?.tests && Array.isArray(testsRes.data.tests)) {
+        setTestsList(testsRes.data.tests);
+        if (testsRes.data.tests.length > 0) {
+          setBulkTestId(testsRes.data.tests[0].id);
         }
       }
     } catch (e) {
-      console.error('Failed to load clinics:', e);
+      console.error('Failed to load clinics or tests:', e);
     }
   };
 
@@ -404,140 +419,202 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
   // Active Set
   const currentSet = useMemo(() => sets.find((s) => s.id === currentSetId) || null, [sets, currentSetId]);
 
-  // Active Candidate in Drawer
-  const currentEmp = useMemo(() => {
-    if (!currentSet || activeEmpIndex == null) return null;
-    return currentSet.emps[activeEmpIndex] || null;
-  }, [currentSet, activeEmpIndex]);
-
-  // Open candidate in drawer
-  const openEmp = (empIdx: number) => {
-    if (!currentSet) return;
-    const e = currentSet.emps[empIdx];
-    if (!e) return;
-    setActiveEmpIndex(empIdx);
-    setDrawerRes({ ...e.res });
-    setDrawerFit(e.fit);
-    setDrawerNotes(e.notes || '');
-    setDrawerPdf(e.pdf);
-    setSelectedFile(null);
-    setDrawerError('');
+  const showBanner = (type: 'success' | 'error', text: string) => {
+    setUploadBanner({ type, text });
+    window.setTimeout(() => setUploadBanner(null), 6000);
   };
 
-  const closeDrawer = () => {
-    setActiveEmpIndex(null);
-    setDrawerError('');
-    setSelectedFile(null);
-  };
+  // Handle Inline Fitness Selection -> Immediately marks request Completed
+  const handleSelectFitness = async (
+    candidate: SetCandidate,
+    fitValue: 'FIT' | 'CONDITIONAL' | 'UNFIT' | ''
+  ) => {
+    if (!fitValue) return;
+    setRowFitnessMap((prev) => ({ ...prev, [candidate.id]: fitValue }));
+    setSavingFitnessRowId(candidate.id);
+    const fitLabel = fitValue === 'CONDITIONAL' ? 'Restricted' : fitValue === 'UNFIT' ? 'Unfit' : 'Fit';
 
-  // Drawer File Picker
-  const handlePickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    setDrawerError('');
-    if (!f) return;
-    if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) {
-      setDrawerError('Only PDF files are accepted.');
-      return;
-    }
-    if (f.size > 5 * 1024 * 1024) {
-      setDrawerError('File is larger than 5 MB.');
-      return;
-    }
-    setSelectedFile(f);
-    setDrawerPdf({ name: f.name, url: '' });
-  };
-
-  // Save / Submit Candidate Form
-  const handleSaveDrawer = async (submit: boolean) => {
-    if (!currentSet || activeEmpIndex == null || !currentEmp) return;
-
-    if (submit) {
-      const missing = currentEmp.tests.filter((t) => !drawerRes[t] || !drawerRes[t].o);
-      const parts = [];
-      if (missing.length > 0) parts.push('complete all test outcomes');
-      if (!drawerFit) parts.push('choose a fitness decision');
-      if (!drawerPdf && !selectedFile) parts.push('upload the PDF report');
-
-      if (parts.length > 0) {
-        setDrawerError(`To submit: ${parts.join(', ')}.`);
-        return;
-      }
-    }
-
-    setSavingAction(true);
     try {
-      let fileUrl = drawerPdf?.url || '';
-
-      // Upload PDF if a new file is attached
-      if (selectedFile && currentEmp.rawRequest) {
-        const formData = new FormData();
-        formData.append('files', selectedFile);
-        formData.append('vendorId', selectedVendorId);
-        formData.append('testId', currentEmp.rawRequest?.testId || '5004955');
-        try {
-          const uploadRes = await api.uploadBatchReports(formData);
-          if (uploadRes.data?.reports?.[0]?.fileUrl) {
-            fileUrl = uploadRes.data.reports[0].fileUrl;
-          }
-        } catch (err) {
-          console.warn('Fallback: saving relative report path', err);
-          fileUrl = `/uploads/reports/${selectedFile.name}`;
-        }
-      }
-
-      // Update in-memory candidate
-      currentEmp.res = { ...drawerRes };
-      currentEmp.fit = drawerFit;
-      currentEmp.notes = drawerNotes;
-      if (drawerPdf || selectedFile) {
-        currentEmp.pdf = {
-          name: selectedFile ? selectedFile.name : (drawerPdf?.name || `${currentEmp.eid}_report.pdf`),
-          url: fileUrl
-        };
-      }
-
-      if (submit) {
-        currentEmp.done = DEFAULT_TODAY;
-        // Call backend API if real request exists
-        if (currentEmp.rawRequest?.id) {
-          const fitResult =
-            drawerFit === 'Fit with restrictions' ? 'CONDITIONAL' : drawerFit === 'Unfit' ? 'UNFIT' : 'FIT';
-          await api.submitReportResult({
-            requestId: currentEmp.rawRequest.id,
-            result: fitResult,
-            testDate: new Date().toISOString().slice(0, 10),
-            doctorName: 'Dr. Farooq Al-Zahrani, MD',
-            fileUrl: fileUrl || undefined,
-            remarks: JSON.stringify({
-              labData: drawerRes,
-              notes: drawerNotes,
-              fitDecision: drawerFit,
-              sharedWith: currentEmp.company,
-              submittedAt: new Date().toISOString()
-            })
-          });
-        }
+      if (candidate.rawRequest?.id) {
+        await api.submitReportResult({
+          requestId: candidate.rawRequest.id,
+          result: fitValue,
+          testDate: new Date().toISOString().slice(0, 10),
+          doctorName: 'Clinic Medical Officer',
+          fileUrl: candidate.pdf?.url || undefined,
+          remarks: `Fitness marked as ${fitLabel} via Clinic Portal`
+        });
+        await loadClinicData(selectedVendorId, true);
       } else {
-        // Save Draft
-        if (currentEmp.rawRequest?.id) {
-          await api.updateRequest(currentEmp.rawRequest.id, {
-            note: JSON.stringify({
-              draftLabData: drawerRes,
-              draftFit: drawerFit,
-              draftNotes: drawerNotes,
-              draftSavedAt: new Date().toISOString()
-            })
-          });
-        }
+        // Fallback for sample/mock rows without DB backing
+        candidate.fit = fitValue === 'CONDITIONAL' ? 'Fit with restrictions' : fitValue === 'UNFIT' ? 'Unfit' : 'Fit';
+        candidate.done = DEFAULT_TODAY;
       }
+      showBanner('success', `Marked ${candidate.name} (SAP ID: ${candidate.eid}) as ${fitLabel} — Status updated to Completed.`);
+    } catch (err: any) {
+      showBanner('error', err?.response?.data?.error || err.message || 'Failed to update fitness status.');
+    } finally {
+      setSavingFitnessRowId(null);
+    }
+  };
 
-      closeDrawer();
+  // Trigger native PDF picker directly for a single row (no conduct modal)
+  const triggerSinglePdfUpload = (candidate: SetCandidate) => {
+    uploadTargetRef.current = candidate;
+    if (singleFileInputRef.current) {
+      singleFileInputRef.current.value = '';
+      singleFileInputRef.current.click();
+    }
+  };
+
+  // Handle Single Row PDF File Selected
+  const handleSingleFileChange = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    const candidate = uploadTargetRef.current;
+    if (!file || !candidate) return;
+
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      showBanner('error', 'Only PDF files are accepted.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showBanner('error', 'PDF file exceeds 10 MB limit.');
+      return;
+    }
+
+    setUploadingRowId(candidate.id);
+    try {
+      const selectedFit = rowFitnessMap[candidate.id] || 'FIT';
+      const formData = new FormData();
+      formData.append('files', file);
+      formData.append('vendorId', selectedVendorId);
+      formData.append('requestId', candidate.id);
+      if (candidate.rawRequest?.employeeId) {
+        formData.append('employeeId', candidate.rawRequest.employeeId);
+      }
+      if (candidate.iqama && candidate.iqama !== '—') {
+        formData.append('iqamaId', candidate.iqama);
+      }
+      formData.append('testId', candidate.rawRequest?.testId || bulkTestId);
+      formData.append('testDate', new Date().toISOString().slice(0, 10));
+      formData.append('validityMonths', String(bulkValidityMonths));
+      formData.append('result', selectedFit);
+
+      const res = await api.uploadBatchReports(formData);
+      if (res.data?.matchedCount > 0) {
+        showBanner('success', `Uploaded "${file.name}" for ${candidate.name} (SAP ID: ${candidate.eid}) and marked Completed.`);
+        await loadClinicData(selectedVendorId, true);
+      } else {
+        const reason = res.data?.unmatched?.[0]?.reason || 'Could not link PDF to candidate.';
+        showBanner('error', reason);
+      }
+    } catch (err: any) {
+      showBanner('error', err?.response?.data?.error || err.message || 'Failed to upload PDF report.');
+    } finally {
+      setUploadingRowId(null);
+      uploadTargetRef.current = null;
+    }
+  };
+
+  // Helper: Extract SAP ID / Iqama from filename for live bulk preview
+  const extractIdentifierFromFileName = (fileName: string): string => {
+    const base = fileName.replace(/\.pdf$/i, '').trim();
+    const sapMatch = base.match(/\d{6,9}/);
+    const iqamaMatch = base.match(/\d{10}/);
+    return sapMatch?.[0] || iqamaMatch?.[0] || base;
+  };
+
+  // Match preview for Bulk Upload Modal
+  const bulkFilePreviews = useMemo(() => {
+    return selectedPdfFiles.map((file) => {
+      const extractedId = extractIdentifierFromFileName(file.name);
+      const matchedEntry = allEmployees.find(
+        (x) =>
+          x.e.eid === extractedId ||
+          x.e.iqama === extractedId ||
+          file.name.includes(x.e.eid)
+      );
+      return {
+        file,
+        extractedId,
+        matchedCandidate: matchedEntry?.e || null,
+        matchedSetId: matchedEntry?.s.id || null
+      };
+    });
+  }, [selectedPdfFiles, allEmployees]);
+
+  // Handle Bulk PDF Upload (Auto-matched by SAP ID / Iqama)
+  const handleBulkPdfUpload = async () => {
+    if (selectedPdfFiles.length === 0) return;
+    setUploadingBulk(true);
+    setBulkUploadResult(null);
+    try {
+      const formData = new FormData();
+      selectedPdfFiles.forEach((f) => formData.append('files', f));
+      formData.append('vendorId', selectedVendorId);
+      formData.append('testId', currentSet?.emps?.[0]?.rawRequest?.testId || bulkTestId);
+      formData.append('testDate', bulkIssueDate);
+      formData.append('validityMonths', String(bulkValidityMonths));
+      formData.append('result', bulkResult);
+
+      const res = await api.uploadBatchReports(formData);
+      setBulkUploadResult(res.data);
       await loadClinicData(selectedVendorId, true);
     } catch (err: any) {
-      setDrawerError('Failed to save record: ' + (err.response?.data?.error || err.message));
+      showBanner('error', err?.response?.data?.error || err.message || 'Bulk upload failed.');
     } finally {
-      setSavingAction(false);
+      setUploadingBulk(false);
     }
+  };
+
+  // Helper: Open Official Certificate Modal for any completed candidate
+  const openCertificateFor = (s: RequestSet, e: SetCandidate) => {
+    setSelectedCertificate({
+      certificateNo: e.rawRequest?.report?.id || `CERT-${e.eid}`,
+      requestId: e.id,
+      employeeName: e.name,
+      employeeNo: e.eid,
+      iqamaId: e.iqama,
+      nationality: 'Saudi / Expatriate',
+      division: s.co,
+      department: e.dept,
+      position: 'Workforce Specialist',
+      clinicName: currentClinic.name,
+      clinicCode: currentClinic.code,
+      sapVendorNo: currentClinic.id,
+      testName: s.type,
+      sapMaterialCode: e.rawRequest?.testId || '5004955',
+      result: e.fit === 'Unfit' ? 'UNFIT' : e.fit === 'Fit with restrictions' ? 'CONDITIONAL' : 'FIT',
+      testDate: e.done || DEFAULT_TODAY,
+      validUntil: e.rawRequest?.report?.validUntil
+        ? new Date(e.rawRequest.report.validUntil).toISOString().slice(0, 10)
+        : '2028-11-30',
+      remarks: e.notes || 'Official medical clearance verified.',
+      examiningPhysician: 'Dr. Farooq Al-Zahrani, MD'
+    });
+  };
+
+  // Helper: Open PDF Report Viewer Modal
+  const openReportPdfFor = (s: RequestSet, e: SetCandidate) => {
+    setSelectedPdfReport({
+      id: e.rawRequest?.report?.id || e.id,
+      employeeName: e.name,
+      reportName: s.type,
+      iqamaId: e.iqama,
+      employeeNo: e.eid,
+      clinicName: currentClinic.name,
+      fileUrl: e.pdf?.url
+    });
+  };
+
+  // Open Bulk Upload Modal
+  const openBulkUploadModal = () => {
+    setSelectedPdfFiles([]);
+    setBulkUploadResult(null);
+    if (currentSet?.emps?.[0]?.rawRequest?.testId) {
+      setBulkTestId(currentSet.emps[0].rawRequest.testId);
+    }
+    setIsBulkUploadOpen(true);
   };
 
   // Filtered Sets for 'sets' view
@@ -632,6 +709,16 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                 </div>
               )}
 
+              {/* Bulk Upload Reports Button */}
+              <button
+                type="button"
+                onClick={openBulkUploadModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs"
+              >
+                <span className="material-symbols-outlined text-[16px]">upload_file</span>
+                <span>Bulk Upload Reports</span>
+              </button>
+
               {/* Advanced View Button */}
               {onSwitchToAdvanced && (
                 <button
@@ -722,6 +809,40 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
             </button>
           </nav>
         </header>
+
+        {/* Hidden Single-Row PDF File Picker */}
+        <input
+          type="file"
+          ref={singleFileInputRef}
+          accept="application/pdf"
+          onChange={handleSingleFileChange}
+          className="hidden"
+        />
+
+        {/* Inline Upload Feedback Banner */}
+        {uploadBanner && (
+          <div
+            className={`px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 shadow-2xs ${
+              uploadBanner.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[18px]">
+                {uploadBanner.type === 'success' ? 'check_circle' : 'error'}
+              </span>
+              <span>{uploadBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUploadBanner(null)}
+              className="opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">close</span>
+            </button>
+          </div>
+        )}
 
         {/* ========================================================
             MAIN CONTENT AREA
@@ -835,33 +956,49 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                       .map(({ s, e }) => (
                         <div
                           key={e.id}
-                          onClick={() => {
-                            setCurrentSetId(s.id);
-                            setView('set');
-                            const idx = s.emps.findIndex((cand) => cand.id === e.id);
-                            if (idx >= 0) openEmp(idx);
-                          }}
-                          className="flex justify-between items-center gap-2.5 p-1 -mx-1 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors"
+                          className="flex justify-between items-center gap-2.5 p-2 -mx-2 rounded-lg hover:bg-slate-50 transition-colors"
                         >
-                          <div>
-                            <b className="text-[#14232b] text-[14px] hover:text-secondary transition-colors">
+                          <div className="min-w-0">
+                            <b className="text-[#14232b] text-[14px] block truncate">
                               {e.name}
                             </b>
-                            <div className="text-[12px] text-[#62747d]">
+                            <div className="text-[12px] text-[#62747d] truncate">
                               {s.co} · {e.done ? fmt(e.done) : 'Recent'}
                             </div>
                           </div>
-                          <span
-                            className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${
-                              e.fit === 'Fit'
-                                ? 'bg-[#e2f5e8] text-[#17803d]'
-                                : e.fit === 'Fit with restrictions'
-                                ? 'bg-[#fff1d6] text-[#a15c00]'
-                                : 'bg-[#fde4e1] text-[#b42318]'
-                            }`}
-                          >
-                            {fp(e.fit) || 'Completed'}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`text-[11px] py-0.5 px-2 rounded-full font-semibold whitespace-nowrap ${
+                                e.fit === 'Fit'
+                                  ? 'bg-[#e2f5e8] text-[#17803d]'
+                                  : e.fit === 'Fit with restrictions'
+                                  ? 'bg-[#fff1d6] text-[#a15c00]'
+                                  : 'bg-[#fde4e1] text-[#b42318]'
+                              }`}
+                            >
+                              {fp(e.fit) || 'Completed'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openCertificateFor(s, e)}
+                              title="Open Certificate"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-700 hover:text-secondary text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">workspace_premium</span>
+                              <span>Cert</span>
+                            </button>
+                            {e.pdf && (
+                              <button
+                                type="button"
+                                onClick={() => openReportPdfFor(s, e)}
+                                title="Open PDF Report"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-secondary hover:bg-secondary-hover text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                              >
+                                <span className="material-symbols-outlined text-[14px]">picture_as_pdf</span>
+                                <span>Report</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                   </div>
@@ -987,20 +1124,28 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                   {currentSet.type} · {currentSet.emps.length} employees · due {fmt(currentSet.due)}
                 </p>
               </div>
-              <div className="w-full sm:w-60">
+              <div className="flex items-center gap-2 flex-wrap">
                 <input
                   type="text"
-                  placeholder="Filter candidate by name/ID..."
+                  placeholder="Filter candidate by name / SAP ID..."
                   value={candidateSearchQuery}
                   onChange={(e) => setCandidateSearchQuery(e.target.value)}
-                  className="bg-white border border-[#e1e7ea] rounded-lg px-3 py-1.5 text-xs text-[#14232b] focus:outline-none focus:border-secondary shadow-2xs"
+                  className="bg-white border border-[#e1e7ea] rounded-lg px-3 py-1.5 text-xs text-[#14232b] focus:outline-none focus:border-secondary shadow-2xs w-56"
                 />
+                <button
+                  type="button"
+                  onClick={openBulkUploadModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-[15px]">folder_open</span>
+                  <span>Bulk Upload PDFs</span>
+                </button>
               </div>
             </div>
 
-            {/* Filter Tabs matching HTML */}
+            {/* Filter Tabs */}
             <div className="flex gap-1.5 mb-3.5 flex-wrap">
-              {(['All', 'Pending', 'In progress', 'Completed'] as const).map((tab) => (
+              {(['All', 'Pending', 'Completed'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -1016,19 +1161,19 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
               ))}
             </div>
 
-            {/* Candidates Table Card */}
+            {/* Candidates Table Card (Direct PDF Report Management - No Conduct Modal) */}
             <div className="bg-white border border-[#e1e7ea] rounded-xl overflow-hidden shadow-2xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[#e1e7ea] bg-slate-50/50">
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold">Employee</th>
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold">ID</th>
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold">Tests</th>
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold">Status</th>
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold">Fitness</th>
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold">PDF</th>
-                      <th className="py-2 px-3 text-xs text-[#62747d] font-semibold text-right">Action</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold">Employee</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold">SAP ID</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold">Iqama Number</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold">Status</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold">Fitness</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold">Report PDF</th>
+                      <th className="py-2.5 px-3 text-xs text-[#62747d] font-semibold text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1040,84 +1185,152 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                       </tr>
                     ) : (
                       filteredSetCandidates.map((e) => {
-                        const originalIdx = currentSet.emps.findIndex((cand) => cand.id === e.id);
                         const statusKey = st(e);
-                        const testsDone = Object.keys(e.res).length;
+                        const isUploading = uploadingRowId === e.id;
+                        const isSavingFit = savingFitnessRowId === e.id;
+                        const currentFitCode: 'FIT' | 'CONDITIONAL' | 'UNFIT' | '' =
+                          rowFitnessMap[e.id] ??
+                          (e.fit === 'Fit'
+                            ? 'FIT'
+                            : e.fit === 'Fit with restrictions'
+                            ? 'CONDITIONAL'
+                            : e.fit === 'Unfit'
+                            ? 'UNFIT'
+                            : '');
                         return (
                           <tr
                             key={e.id}
-                            onClick={() => openEmp(originalIdx)}
-                            className="cursor-pointer hover:bg-[#FFF3EA]/60 transition-colors border-b border-[#e1e7ea] last:border-b-0 text-[14px]"
+                            className="hover:bg-[#FFF3EA]/40 transition-colors border-b border-[#e1e7ea] last:border-b-0 text-[14px]"
                           >
                             <td className="py-3 px-3">
                               <b className="text-[#14232b] block">{e.name}</b>
                               <div className="text-[12px] text-[#62747d]">{e.dept}</div>
                             </td>
-                            <td className="py-3 px-3 text-[#14232b] font-mono text-xs">{e.eid}</td>
-                            <td className="py-3 px-3 text-xs text-[#62747d]">
-                              {testsDone}/{e.tests.length}
-                            </td>
+                            <td className="py-3 px-3 text-[#14232b] font-mono text-xs font-semibold">{e.eid}</td>
+                            <td className="py-3 px-3 text-[#62747d] font-mono text-xs">{e.iqama}</td>
                             <td className="py-3 px-3">
                               <span
                                 className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${
                                   statusKey === 'Completed'
                                     ? 'bg-[#e2f5e8] text-[#17803d]'
-                                    : statusKey === 'Progress'
-                                    ? 'bg-[#e3eefb] text-[#1d5fa8]'
                                     : 'bg-[#fff1d6] text-[#a15c00]'
                                 }`}
                               >
-                                {sl(statusKey)}
+                                {statusKey === 'Completed' ? 'Completed' : 'Pending'}
                               </span>
                             </td>
                             <td className="py-3 px-3">
-                              {e.fit ? (
-                                <span
-                                  className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${
-                                    e.fit === 'Fit'
-                                      ? 'bg-[#e2f5e8] text-[#17803d]'
-                                      : e.fit === 'Fit with restrictions'
-                                      ? 'bg-[#fff1d6] text-[#a15c00]'
-                                      : 'bg-[#fde4e1] text-[#b42318]'
+                              <div className="inline-flex items-center gap-1.5">
+                                <select
+                                  value={currentFitCode}
+                                  disabled={isSavingFit || isUploading}
+                                  onChange={(ev) =>
+                                    handleSelectFitness(
+                                      e,
+                                      ev.target.value as 'FIT' | 'CONDITIONAL' | 'UNFIT' | ''
+                                    )
+                                  }
+                                  className={`text-xs font-semibold border rounded-lg px-2.5 py-1 focus:outline-none focus:border-secondary cursor-pointer disabled:opacity-60 ${
+                                    currentFitCode === 'FIT'
+                                      ? 'bg-[#e2f5e8] text-[#17803d] border-[#17803d]/25'
+                                      : currentFitCode === 'CONDITIONAL'
+                                      ? 'bg-[#fff1d6] text-[#a15c00] border-[#a15c00]/25'
+                                      : currentFitCode === 'UNFIT'
+                                      ? 'bg-[#fde4e1] text-[#b42318] border-[#b42318]/25'
+                                      : 'bg-slate-50 text-slate-600 border-slate-200'
                                   }`}
                                 >
-                                  {fp(e.fit)}
-                                </span>
-                              ) : (
-                                <span className="text-[#62747d]">——</span>
-                              )}
+                                  <option value="">Select fitness...</option>
+                                  <option value="FIT">Fit</option>
+                                  <option value="CONDITIONAL">Restricted</option>
+                                  <option value="UNFIT">Unfit</option>
+                                </select>
+                                {isSavingFit && (
+                                  <span className="h-3.5 w-3.5 border-2 border-secondary/30 border-t-secondary rounded-full animate-spin" />
+                                )}
+                              </div>
                             </td>
                             <td className="py-3 px-3">
                               {e.pdf ? (
-                                <span
-                                  title={e.pdf.name}
-                                  className="text-base cursor-pointer hover:opacity-80"
-                                  onClick={(ev) => {
-                                    ev.stopPropagation();
+                                <button
+                                  type="button"
+                                  onClick={() =>
                                     setSelectedPdfReport({
-                                      id: e.id,
+                                      id: e.rawRequest?.report?.id || e.id,
                                       employeeName: e.name,
                                       reportName: currentSet.type,
                                       iqamaId: e.iqama,
                                       employeeNo: e.eid,
                                       clinicName: currentClinic.name,
                                       fileUrl: e.pdf?.url
-                                    });
-                                  }}
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-secondary hover:underline cursor-pointer bg-transparent border-0 p-0"
                                 >
-                                  📄
-                                </span>
+                                  <span>📄</span>
+                                  <span className="truncate max-w-[140px]">{e.pdf.name}</span>
+                                </button>
                               ) : (
-                                <span className="text-[#62747d]">——</span>
+                                <span className="text-xs text-slate-400 italic">No PDF uploaded</span>
                               )}
                             </td>
                             <td className="py-3 px-3 text-right">
-                              <button
-                                type="button"
-                                className="text-secondary hover:underline font-semibold text-xs cursor-pointer p-0 bg-none border-0"
-                              >
-                                {e.done ? 'View' : 'Conduct'}
-                              </button>
+                              <div className="inline-flex items-center gap-1.5 justify-end">
+                                <button
+                                  type="button"
+                                  disabled={isUploading}
+                                  onClick={() => triggerSinglePdfUpload(e)}
+                                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                                    e.pdf
+                                      ? 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                                      : 'bg-secondary hover:bg-secondary-hover text-white shadow-2xs'
+                                  }`}
+                                >
+                                  {isUploading ? (
+                                    <>
+                                      <span className="h-3 w-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                                      <span>Uploading...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="material-symbols-outlined text-[15px]">upload_file</span>
+                                      <span>{e.pdf ? 'Replace PDF' : 'Upload PDF'}</span>
+                                    </>
+                                  )}
+                                </button>
+                                {e.done && (
+                                  <button
+                                    type="button"
+                                    title="View Certificate"
+                                    onClick={() =>
+                                      setSelectedCertificate({
+                                        certificateNo: e.rawRequest?.report?.id || `CERT-${e.eid}`,
+                                        requestId: e.id,
+                                        employeeName: e.name,
+                                        employeeNo: e.eid,
+                                        iqamaId: e.iqama,
+                                        nationality: 'Saudi / Expatriate',
+                                        division: currentSet.co,
+                                        department: e.dept,
+                                        position: 'Workforce Specialist',
+                                        clinicName: currentClinic.name,
+                                        clinicCode: currentClinic.code,
+                                        sapVendorNo: currentClinic.id,
+                                        testName: currentSet.type,
+                                        sapMaterialCode: e.rawRequest?.testId || '5004955',
+                                        result: e.fit === 'Unfit' ? 'UNFIT' : 'FIT',
+                                        testDate: e.done || DEFAULT_TODAY,
+                                        validUntil: '2028-11-30',
+                                        remarks: e.notes || 'Official PDF report uploaded and verified.',
+                                        examiningPhysician: 'Dr. Farooq Al-Zahrani, MD'
+                                      })
+                                    }
+                                    className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-600 hover:text-secondary transition-colors cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-[16px]">workspace_premium</span>
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1161,8 +1374,8 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                       <th className="py-2.5 px-3.5 text-xs text-[#62747d] font-semibold">Set</th>
                       <th className="py-2.5 px-3.5 text-xs text-[#62747d] font-semibold">Submitted</th>
                       <th className="py-2.5 px-3.5 text-xs text-[#62747d] font-semibold">Fitness</th>
-                      <th className="py-2.5 px-3.5 text-xs text-[#62747d] font-semibold">Report</th>
                       <th className="py-2.5 px-3.5 text-xs text-[#62747d] font-semibold">Access</th>
+                      <th className="py-2.5 px-3.5 text-xs text-[#62747d] font-semibold text-right">Certificate &amp; Report</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1173,64 +1386,71 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                         </td>
                       </tr>
                     ) : (
-                      submittedReports.map(({ s, e }) => (
-                        <tr
-                          key={e.id}
-                          onClick={() => {
-                            setCurrentSetId(s.id);
-                            setView('set');
-                            const idx = s.emps.findIndex((cand) => cand.id === e.id);
-                            if (idx >= 0) openEmp(idx);
-                          }}
-                          className="cursor-pointer hover:bg-[#FFF3EA]/60 transition-colors border-b border-[#e1e7ea] last:border-b-0 text-[14px]"
-                        >
-                          <td className="py-3 px-3.5 font-bold text-[#14232b]">{e.name}</td>
-                          <td className="py-3 px-3.5 font-medium">{s.co}</td>
-                          <td className="py-3 px-3.5 text-[#62747d]">{s.id}</td>
-                          <td className="py-3 px-3.5 text-[#62747d]">{e.done ? fmt(e.done) : '—'}</td>
-                          <td className="py-3 px-3.5">
-                            <span
-                              className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${
-                                e.fit === 'Fit'
-                                  ? 'bg-[#e2f5e8] text-[#17803d]'
-                                  : e.fit === 'Fit with restrictions'
-                                  ? 'bg-[#fff1d6] text-[#a15c00]'
-                                  : 'bg-[#fde4e1] text-[#b42318]'
-                              }`}
-                            >
-                              {fp(e.fit)}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3.5 font-medium text-xs">
-                            {e.pdf ? (
-                              <button
-                                type="button"
-                                onClick={(ev) => {
-                                  ev.stopPropagation();
-                                  setSelectedPdfReport({
-                                    id: e.id,
-                                    employeeName: e.name,
-                                    reportName: s.type,
-                                    iqamaId: e.iqama,
-                                    employeeNo: e.eid,
-                                    clinicName: currentClinic.name,
-                                    fileUrl: e.pdf?.url
-                                  });
-                                }}
-                                className="text-secondary hover:underline flex items-center gap-1 cursor-pointer p-0 bg-none border-0"
+                      submittedReports.map(({ s, e }) => {
+                        const isUploading = uploadingRowId === e.id;
+                        return (
+                          <tr
+                            key={e.id}
+                            className="hover:bg-[#FFF3EA]/40 transition-colors border-b border-[#e1e7ea] last:border-b-0 text-[14px]"
+                          >
+                            <td className="py-3 px-3.5">
+                              <b className="text-[#14232b] block">{e.name}</b>
+                              <div className="text-[11.5px] text-[#62747d] font-mono">{e.eid}</div>
+                            </td>
+                            <td className="py-3 px-3.5 font-medium">{s.co}</td>
+                            <td className="py-3 px-3.5 text-[#62747d]">{s.id}</td>
+                            <td className="py-3 px-3.5 text-[#62747d]">{e.done ? fmt(e.done) : '—'}</td>
+                            <td className="py-3 px-3.5">
+                              <span
+                                className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${
+                                  e.fit === 'Fit'
+                                    ? 'bg-[#e2f5e8] text-[#17803d]'
+                                    : e.fit === 'Fit with restrictions'
+                                    ? 'bg-[#fff1d6] text-[#a15c00]'
+                                    : 'bg-[#fde4e1] text-[#b42318]'
+                                }`}
                               >
-                                <span>📄</span>
-                                <span className="truncate max-w-[140px]">{e.pdf.name}</span>
-                              </button>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                          <td className="py-3 px-3.5 text-xs text-[#17803d] font-semibold">
-                            ● Shared
-                          </td>
-                        </tr>
-                      ))
+                                {fp(e.fit) || 'Fit'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3.5 text-xs text-[#17803d] font-semibold whitespace-nowrap">
+                              ● Shared
+                            </td>
+                            <td className="py-3 px-3.5 text-right">
+                              <div className="inline-flex items-center gap-1.5 justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => openCertificateFor(s, e)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-700 hover:text-secondary font-semibold text-xs transition-colors cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-[15px]">workspace_premium</span>
+                                  <span>Certificate</span>
+                                </button>
+                                {e.pdf ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReportPdfFor(s, e)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-[15px]">picture_as_pdf</span>
+                                    <span>Open Report</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isUploading}
+                                    onClick={() => triggerSinglePdfUpload(e)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-secondary/30 bg-[#FFF3EA] hover:bg-secondary text-[#9A4603] hover:text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <span className="material-symbols-outlined text-[15px]">upload_file</span>
+                                    <span>{isUploading ? 'Uploading...' : 'Upload PDF'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1242,253 +1462,291 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
       </div>
 
       {/* ========================================================
-          CLINICAL DRAWER / SLIDE-OVER (Exact match to HTML drawer)
+          BULK PDF REPORT UPLOAD MODAL (SAP ID Auto-Matching)
           ======================================================== */}
-      {currentEmp && currentSet && (
+      {isBulkUploadOpen && (
         <div
-          className="fixed inset-0 bg-black/45 z-50 flex justify-end animate-fadeIn"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
           onClick={(ev) => {
-            if (ev.target === ev.currentTarget) closeDrawer();
+            if (ev.target === ev.currentTarget && !uploadingBulk) setIsBulkUploadOpen(false);
           }}
         >
-          <div className="bg-white w-full max-w-[520px] h-full overflow-y-auto p-5 sm:p-6 shadow-2xl border-l border-[#e1e7ea] flex flex-col justify-between animate-slideLeft">
-            <div>
-              {/* Drawer Header */}
-              <div className="flex justify-between items-start gap-3 pb-3 border-b border-[#e1e7ea]">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="bg-primary text-white px-5 py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-secondary/20 text-secondary flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[22px]">upload_file</span>
+                </div>
                 <div>
-                  <h2 className="text-[17px] font-bold text-[#14232b] m-0">{currentEmp.name}</h2>
-                  <div className="text-[13px] text-[#62747d] mt-0.5">
-                    {currentEmp.eid} · {currentEmp.dept} · {currentSet.co}
-                  </div>
+                  <h3 className="font-bold text-base m-0 leading-tight">Bulk Upload Medical Reports (PDF)</h3>
+                  <p className="text-xs text-slate-300 mt-0.5 m-0">
+                    Upload multiple PDFs or a folder — reports are automatically matched &amp; assigned by SAP ID
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={closeDrawer}
-                  className="border border-[#e1e7ea] bg-none text-[#14232b] rounded-lg py-1.5 px-3 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Close
-                </button>
               </div>
-
-              {/* Shared Status Banner if Done */}
-              {currentEmp.done && (
-                <div className="text-[12px] text-[#17803d] font-semibold mt-2.5 flex items-center gap-1.5 bg-[#e2f5e8]/60 p-2 rounded-lg">
-                  <span>●</span>
-                  <span>Submitted {fmt(currentEmp.done)} and shared with {currentSet.co}</span>
-                </div>
-              )}
-
-              {/* Test Results Section */}
-              <span className="text-[13px] font-semibold text-[#14232b] mt-4 mb-2 block">
-                Test results
-              </span>
-              <div className="space-y-2.5">
-                {currentEmp.tests.map((t) => {
-                  const r = drawerRes[t] || { v: '', o: '' };
-                  const isDone = Boolean(currentEmp.done);
-                  return (
-                    <div
-                      key={t}
-                      className="grid grid-cols-[1fr_1fr_110px] gap-2 items-center text-xs"
-                    >
-                      <b className="font-semibold text-[#14232b] truncate">{TEST_CATALOG[t] || t}</b>
-                      <input
-                        type="text"
-                        placeholder="Reading / finding"
-                        value={r.v}
-                        disabled={isDone}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setDrawerRes((prev) => ({
-                            ...prev,
-                            [t]: { v: val, o: prev[t]?.o || 'Normal' }
-                          }));
-                        }}
-                        className="bg-slate-50 border border-[#e1e7ea] rounded-lg p-2 text-xs text-[#14232b] focus:outline-none focus:border-secondary disabled:opacity-75 disabled:cursor-not-allowed"
-                      />
-                      <select
-                        value={r.o}
-                        disabled={isDone}
-                        onChange={(e) => {
-                          const outcome = e.target.value as 'Normal' | 'Abnormal' | '';
-                          setDrawerRes((prev) => ({
-                            ...prev,
-                            [t]: { v: prev[t]?.v || '', o: outcome }
-                          }));
-                        }}
-                        className="bg-slate-50 border border-[#e1e7ea] rounded-lg p-2 text-xs text-[#14232b] focus:outline-none focus:border-secondary disabled:opacity-75 disabled:cursor-not-allowed"
-                      >
-                        <option value="">Select</option>
-                        <option value="Normal">Normal</option>
-                        <option value="Abnormal">Abnormal</option>
-                      </select>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Fitness Decision Section */}
-              <span className="text-[13px] font-semibold text-[#14232b] mt-4 mb-1.5 block">
-                Fitness decision
-              </span>
-              <select
-                value={drawerFit}
-                disabled={Boolean(currentEmp.done)}
-                onChange={(e) => setDrawerFit(e.target.value as any)}
-                className="w-full bg-slate-50 border border-[#e1e7ea] rounded-lg p-2 text-xs text-[#14232b] focus:outline-none focus:border-secondary disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer"
+              <button
+                type="button"
+                disabled={uploadingBulk}
+                onClick={() => setIsBulkUploadOpen(false)}
+                className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
               >
-                <option value="">Select</option>
-                <option value="Fit">Fit</option>
-                <option value="Fit with restrictions">Fit with restrictions</option>
-                <option value="Unfit">Unfit</option>
-              </select>
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
 
-              {/* Doctor Notes Section */}
-              <span className="text-[13px] font-semibold text-[#14232b] mt-4 mb-1.5 block">
-                Doctor notes
-              </span>
-              <textarea
-                rows={3}
-                value={drawerNotes}
-                disabled={Boolean(currentEmp.done)}
-                onChange={(e) => setDrawerNotes(e.target.value)}
-                placeholder="Physician remarks, occupational notes, restrictions..."
-                className="w-full bg-slate-50 border border-[#e1e7ea] rounded-lg p-2 text-xs text-[#14232b] focus:outline-none focus:border-secondary disabled:opacity-75 disabled:cursor-not-allowed"
-              />
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700">
+              {/* Configuration Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                    Medical Test Protocol
+                  </label>
+                  <select
+                    value={bulkTestId}
+                    onChange={(e) => setBulkTestId(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-secondary"
+                  >
+                    {testsList.length > 0 ? (
+                      testsList.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.id} — {t.name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="5004955">5004955 — Sadara medical test</option>
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                    Issue Date
+                  </label>
+                  <input
+                    type="date"
+                    value={bulkIssueDate}
+                    onChange={(e) => setBulkIssueDate(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-secondary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                    Fitness Status
+                  </label>
+                  <select
+                    value={bulkResult}
+                    onChange={(e) => setBulkResult(e.target.value as any)}
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-secondary"
+                  >
+                    <option value="FIT">Fit</option>
+                    <option value="CONDITIONAL">Fit with restrictions</option>
+                    <option value="UNFIT">Unfit</option>
+                  </select>
+                </div>
+              </div>
 
-              {/* Result Report (PDF) Section */}
-              <span className="text-[13px] font-semibold text-[#14232b] mt-4 mb-1.5 block">
-                Result report (PDF)
-              </span>
-              <div className="text-xs mb-2">
-                {drawerPdf ? (
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-[#e1e7ea]">
-                    <span className="flex items-center gap-1.5 truncate max-w-[280px]">
-                      <span>📄</span>
-                      <strong className="truncate">{drawerPdf.name}</strong>
-                      <span className="text-[11px] text-[#17803d] font-semibold">attached</span>
+              {/* Drop / Picker Zone */}
+              <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 bg-slate-50/70 text-center space-y-3">
+                <div className="text-slate-600">
+                  <span className="material-symbols-outlined text-[32px] text-secondary block mb-1">cloud_upload</span>
+                  <p className="font-semibold text-slate-800 text-sm m-0">
+                    Select PDF reports named with employee SAP ID
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 m-0">
+                    Examples: <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200">11000016.pdf</code>,{' '}
+                    <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200">11000015_report.pdf</code>, or Iqama number
+                  </p>
+                </div>
+
+                {/* Hidden inputs for files & folder */}
+                <input
+                  type="file"
+                  ref={bulkFilesInputRef}
+                  accept="application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || []).filter((f) =>
+                      f.name.toLowerCase().endsWith('.pdf')
+                    );
+                    if (picked.length > 0) {
+                      setSelectedPdfFiles(picked);
+                      setBulkUploadResult(null);
+                    }
+                  }}
+                />
+                <input
+                  type="file"
+                  ref={bulkFolderInputRef}
+                  accept="application/pdf"
+                  multiple
+                  {...({ webkitdirectory: '', directory: '' } as any)}
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || []).filter((f) =>
+                      f.name.toLowerCase().endsWith('.pdf')
+                    );
+                    if (picked.length > 0) {
+                      setSelectedPdfFiles(picked);
+                      setBulkUploadResult(null);
+                    }
+                  }}
+                />
+
+                <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => bulkFilesInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">description</span>
+                    <span>Select PDF Files</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => bulkFolderInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-semibold text-xs cursor-pointer transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">folder_open</span>
+                    <span>Select Folder</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Selected Files & SAP ID Auto-Match Preview */}
+              {selectedPdfFiles.length > 0 && !bulkUploadResult && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800 text-xs">
+                      Selected Files ({selectedPdfFiles.length}) — SAP ID Match Preview
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedPdfReport({
-                          id: currentEmp.id,
-                          employeeName: currentEmp.name,
-                          reportName: currentSet.type,
-                          iqamaId: currentEmp.iqama,
-                          employeeNo: currentEmp.eid,
-                          clinicName: currentClinic.name,
-                          fileUrl: drawerPdf.url
-                        })
-                      }
-                      className="text-secondary hover:underline font-bold text-xs p-0 bg-none border-0 cursor-pointer"
+                      onClick={() => setSelectedPdfFiles([])}
+                      className="text-red-600 hover:underline text-[11px] font-semibold cursor-pointer bg-transparent border-0"
                     >
-                      Preview PDF
+                      Clear Selection
                     </button>
                   </div>
-                ) : (
-                  <span className="text-[#62747d] italic">No report attached yet.</span>
-                )}
-              </div>
-
-              {!currentEmp.done && (
-                <div>
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    accept="application/pdf"
-                    onChange={handlePickFile}
-                    className="w-full text-xs text-[#14232b] bg-slate-50 border border-[#e1e7ea] rounded-lg p-1.5 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#FFF3EA] file:text-secondary cursor-pointer"
-                  />
-                  <div className="text-[11px] text-[#62747d] mt-1">
-                    Accepts official signed clearance PDF reports (max 5 MB).
+                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-52 overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500">
+                        <tr>
+                          <th className="py-2 px-3">PDF Filename</th>
+                          <th className="py-2 px-3">Detected SAP ID</th>
+                          <th className="py-2 px-3">Matched Employee</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {bulkFilePreviews.map((item, idx) => (
+                          <tr key={idx}>
+                            <td className="py-2 px-3 font-medium text-slate-800 truncate max-w-[200px]">
+                              📄 {item.file.name}
+                            </td>
+                            <td className="py-2 px-3 font-mono text-slate-700">{item.extractedId}</td>
+                            <td className="py-2 px-3">
+                              {item.matchedCandidate ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[11px]">
+                                  ✓ {item.matchedCandidate.name} ({item.matchedSetId})
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-semibold text-[11px]">
+                                  Will match against master DB
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
 
-              {/* Error Message Box */}
-              {drawerError && (
-                <div className="bg-[#fde4e1] text-[#b42318] p-2.5 rounded-lg mt-3 text-xs leading-normal">
-                  {drawerError}
+              {/* Upload Result Summary */}
+              {bulkUploadResult && (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
+                    <div className="flex items-center gap-2 font-bold">
+                      <span className="material-symbols-outlined text-[20px] text-emerald-600">check_circle</span>
+                      <span>
+                        Matched &amp; Linked: {bulkUploadResult.matchedCount || 0} reports
+                        {bulkUploadResult.unmatchedCount > 0
+                          ? ` · Unmatched: ${bulkUploadResult.unmatchedCount}`
+                          : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  {bulkUploadResult.matched?.length > 0 && (
+                    <div className="border border-emerald-200 rounded-xl overflow-hidden max-h-40 overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-emerald-50/70 text-[11px] text-emerald-800">
+                          <tr>
+                            <th className="py-1.5 px-3">Employee</th>
+                            <th className="py-1.5 px-3">SAP ID</th>
+                            <th className="py-1.5 px-3">Linked File</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-emerald-100">
+                          {bulkUploadResult.matched.map((m: any, i: number) => (
+                            <tr key={i}>
+                              <td className="py-1.5 px-3 font-semibold text-slate-800">{m.employeeName}</td>
+                              <td className="py-1.5 px-3 font-mono text-slate-600">{m.employeeNo}</td>
+                              <td className="py-1.5 px-3 text-emerald-700">📄 {m.fileName}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {bulkUploadResult.unmatched?.length > 0 && (
+                    <div className="border border-red-200 rounded-xl overflow-hidden max-h-36 overflow-y-auto">
+                      <div className="bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-800">
+                        Unmatched Files ({bulkUploadResult.unmatched.length})
+                      </div>
+                      <div className="divide-y divide-red-100 bg-white">
+                        {bulkUploadResult.unmatched.map((u: any, i: number) => (
+                          <div key={i} className="px-3 py-1.5 text-xs flex justify-between gap-2">
+                            <span className="font-medium text-slate-800">{u.fileName}</span>
+                            <span className="text-red-600">{u.reason}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Actions Row */}
-            <div className="pt-4 border-t border-[#e1e7ea] mt-6 flex justify-end gap-2">
-              {!currentEmp.done ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={savingAction}
-                    onClick={() => handleSaveDrawer(false)}
-                    className="border border-[#e1e7ea] bg-none text-[#14232b] rounded-lg py-2 px-3.5 text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    Save draft
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingAction}
-                    onClick={() => handleSaveDrawer(true)}
-                    className="bg-secondary hover:bg-secondary-hover text-white border-0 rounded-lg py-2 px-4 text-xs font-semibold transition-colors cursor-pointer shadow-xs disabled:opacity-50 flex items-center gap-1.5"
-                  >
-                    {savingAction && (
-                      <span className="h-3 w-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />
-                    )}
-                    <span>Submit &amp; share</span>
-                  </button>
-                </>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelectedCertificate({
-                        certificateNo: currentEmp.rawRequest?.report?.id || `CERT-${currentEmp.eid}`,
-                        requestId: currentEmp.id,
-                        employeeName: currentEmp.name,
-                        employeeNo: currentEmp.eid,
-                        iqamaId: currentEmp.iqama,
-                        nationality: 'Saudi / Expatriate',
-                        division: currentSet.co,
-                        department: currentEmp.dept,
-                        position: 'Workforce Specialist',
-                        clinicName: currentClinic.name,
-                        clinicCode: currentClinic.code,
-                        sapVendorNo: currentClinic.id,
-                        testName: currentSet.type,
-                        sapMaterialCode: '5004955',
-                        result: currentEmp.fit === 'Unfit' ? 'UNFIT' : 'FIT',
-                        testDate: currentEmp.done || DEFAULT_TODAY,
-                        validUntil: '2028-11-30',
-                        remarks: currentEmp.notes || 'All occupational tests verified normal.',
-                        examiningPhysician: 'Dr. Farooq Al-Zahrani, MD'
-                      })
-                    }
-                    className="border border-secondary text-secondary hover:bg-[#FFF3EA] rounded-lg py-2 px-3.5 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    View Certificate
-                  </button>
-                  {currentEmp.pdf && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedPdfReport({
-                          id: currentEmp.id,
-                          employeeName: currentEmp.name,
-                          reportName: currentSet.type,
-                          iqamaId: currentEmp.iqama,
-                          employeeNo: currentEmp.eid,
-                          clinicName: currentClinic.name,
-                          fileUrl: currentEmp.pdf?.url
-                        })
-                      }
-                      className="bg-secondary hover:bg-secondary-hover text-white rounded-lg py-2 px-3.5 text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      View PDF Report
-                    </button>
+            {/* Modal Footer */}
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={uploadingBulk}
+                onClick={() => setIsBulkUploadOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer"
+              >
+                {bulkUploadResult ? 'Done' : 'Cancel'}
+              </button>
+              {!bulkUploadResult && (
+                <button
+                  type="button"
+                  disabled={selectedPdfFiles.length === 0 || uploadingBulk}
+                  onClick={handleBulkPdfUpload}
+                  className="px-4 py-2 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {uploadingBulk && (
+                    <span className="h-3.5 w-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
                   )}
-                </div>
+                  <span>
+                    {uploadingBulk
+                      ? 'Uploading & Matching...'
+                      : `Upload & Match ${selectedPdfFiles.length} Report${selectedPdfFiles.length === 1 ? '' : 's'}`}
+                  </span>
+                </button>
               )}
             </div>
           </div>
