@@ -52,14 +52,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     <span className="material-symbols-outlined text-[16px] text-secondary">add_circle</span>
                     <span>+ New Request / Pre-Book</span>
                   </button>
-                  <button
-                    onClick={() => onNavigateToTab('requests')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-                    title="Track Submitted Requests Queue"
-                  >
-                    <span className="material-symbols-outlined text-[16px] text-slate-600">assignment</span>
-                    <span>Requests Queue</span>
-                  </button>
+                  {userRole === 'HR' ? (
+                    <button
+                      onClick={() => onNavigateToTab('report-updates')}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                      title="View Completed Report Updates"
+                    >
+                      <span className="material-symbols-outlined text-[16px] text-slate-600">fact_check</span>
+                      <span>Report Updates</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onNavigateToTab('requests')}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                      title="Track Submitted Requests Queue"
+                    >
+                      <span className="material-symbols-outlined text-[16px] text-slate-600">assignment</span>
+                      <span>Requests Queue</span>
+                    </button>
+                  )}
                 </>
               )}
 

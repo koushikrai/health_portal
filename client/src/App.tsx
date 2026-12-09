@@ -3,6 +3,8 @@ import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-
 import { Sidebar } from './components/layout/Sidebar';
 import { TopHeader } from './components/layout/TopHeader';
 import { DashboardView } from './views/DashboardView';
+import { CentralDashboardView } from './views/CentralDashboardView';
+import { FinanceDashboardView } from './views/FinanceDashboardView';
 import { IntakeView } from './views/IntakeView';
 import { SuppliersView } from './views/SuppliersView';
 import { RequestsQueueView } from './views/RequestsQueueView';
@@ -27,17 +29,17 @@ export interface RoleConfig {
 
 export const ROLE_CONFIGS: Record<string, RoleConfig> = {
   HR: {
-    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports', 'report-updates'],
+    allowedTabs: ['dashboard', 'intake', 'slots', 'report-updates'],
     defaultTab: 'dashboard',
     label: 'HR Coordinator'
   },
   REQUESTER: {
-    allowedTabs: ['dashboard', 'intake', 'requests', 'reports', 'report-updates'],
+    allowedTabs: ['dashboard', 'intake', 'requests', 'reports'],
     defaultTab: 'intake',
     label: 'HSE Coordinator'
   },
   CENTRAL: {
-    allowedTabs: ['slots', 'requests', 'reports', 'report-updates', 'rates', 'suppliers', 'dashboard', 'audit'],
+    allowedTabs: ['slots', 'requests', 'reports', 'dashboard'],
     defaultTab: 'slots',
     label: 'Central Medical Team'
   },
@@ -47,7 +49,7 @@ export const ROLE_CONFIGS: Record<string, RoleConfig> = {
     label: 'Accredited Medical Center'
   },
   FINANCE: {
-    allowedTabs: ['finance', 'rates', 'dashboard', 'suppliers', 'audit'],
+    allowedTabs: ['finance', 'dashboard'],
     defaultTab: 'finance',
     label: 'Finance Controller'
   },
@@ -252,7 +254,15 @@ export function App() {
               />
               <Route
                 path="/dashboard"
-                element={<DashboardView onNavigateToTab={handleSelectTab} />}
+                element={
+                  userRole === 'CENTRAL' ? (
+                    <CentralDashboardView onNavigateToTab={handleSelectTab} />
+                  ) : userRole === 'FINANCE' ? (
+                    <FinanceDashboardView onNavigateToTab={handleSelectTab} />
+                  ) : (
+                    <DashboardView onNavigateToTab={handleSelectTab} userRole={userRole} />
+                  )
+                }
               />
               <Route path="/intake" element={<IntakeView />} />
               <Route path="/requests" element={<RequestsQueueView userRole={userRole} />} />

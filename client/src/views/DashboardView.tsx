@@ -4,9 +4,10 @@ import { api } from '../api/client';
 
 interface DashboardViewProps {
   onNavigateToTab?: (tab: string) => void;
+  userRole?: string;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab, userRole }) => {
   const [metrics, setMetrics] = useState<any>(null);
   const [recentReports, setRecentReports] = useState<any[]>([]);
   const [selectedCertificate, setSelectedCertificate] = useState<any>(null);
@@ -258,10 +259,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab })
             <div className="mt-4 pt-3 border-t border-[#EEF1F4] flex items-center justify-between text-xs">
               <span className="text-[#5A6472]">Proactive SLA guardrails</span>
               <button
-                onClick={() => onNavigateToTab('requests')}
+                onClick={() => onNavigateToTab(userRole === 'HR' ? 'intake' : 'requests')}
                 className="text-secondary font-bold hover:underline cursor-pointer"
               >
-                Review Requests &rarr;
+                {userRole === 'HR' ? 'New Request / Pre-Book' : 'Review Requests'} &rarr;
               </button>
             </div>
           )}
@@ -413,10 +414,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab })
             </div>
             {onNavigateToTab && (
               <button
-                onClick={() => onNavigateToTab('reports')}
+                onClick={() => onNavigateToTab(userRole === 'HR' ? 'report-updates' : 'reports')}
                 className="text-xs font-bold text-secondary hover:underline cursor-pointer"
               >
-                View Full Master Roster &rarr;
+                {userRole === 'HR' ? 'View Report Updates' : 'View Full Master Roster'} &rarr;
               </button>
             )}
           </div>
