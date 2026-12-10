@@ -41,6 +41,29 @@ export const CentralDashboardView: React.FC<CentralDashboardViewProps> = ({ onNa
     loadData();
   }, []);
 
+  // Safe helpers to normalize slot.allocations (supports both array and Record<vendorId, number>)
+  const getAllocationEntries = (slot: any): Array<{ vendorId: string; slots: number }> => {
+    const allocs = slot?.allocations;
+    if (Array.isArray(allocs)) {
+      return allocs.map((a: any) => ({
+        vendorId: a.vendorId || a.clinicId || a.id || '',
+        slots: Number(a.allocatedSlots ?? a.slots ?? 0) || 0
+      }));
+    }
+    if (allocs && typeof allocs === 'object') {
+      return Object.entries(allocs).map(([vendorId, val]) => ({
+        vendorId,
+        slots: Number(val) || 0
+      }));
+    }
+    return [];
+  };
+
+  const getAllocatedTotal = (slot: any): number => {
+    if (typeof slot?.allocatedTotal === 'number') return slot.allocatedTotal;
+    return getAllocationEntries(slot).reduce((sum, entry) => sum + entry.slots, 0);
+  };
+
   // Operational Metrics
   const stats = useMemo(() => {
     const unassigned = requests.filter(
@@ -52,16 +75,12 @@ export const CentralDashboardView: React.FC<CentralDashboardViewProps> = ({ onNa
     const completed = requests.filter((r) => r.status === 'COMPLETED' || Boolean(r.report?.result));
 
     const slotsNeedingAllocation = slotQueue.filter((s: any) => {
-      const allocated = (s.allocations || []).reduce((sum: number, a: any) => sum + (Number(a.allocatedSlots) || 0), 0);
-      return allocated < (s.requestedSlots || 0);
+      const allocated = getAllocatedTotal(s);
+      return allocated < (Number(s.requestedSlots) || 0);
     });
 
     const totalSlotsRequested = slotQueue.reduce((sum: number, s: any) => sum + (Number(s.requestedSlots) || 0), 0);
-    const totalSlotsAllocated = slotQueue.reduce(
-      (sum: number, s: any) =>
-        sum + (s.allocations || []).reduce((aSum: number, a: any) => aSum + (Number(a.allocatedSlots) || 0), 0),
-      0
-    );
+    const totalSlotsAllocated = slotQueue.reduce((sum: number, s: any) => sum + getAllocatedTotal(s), 0);
 
     return {
       unassignedCount: unassigned.length,
@@ -110,9 +129,9 @@ export const CentralDashboardView: React.FC<CentralDashboardViewProps> = ({ onNa
     });
 
     slotQueue.forEach((s: any) => {
-      (s.allocations || []).forEach((a: any) => {
-        if (a.vendorId && map[a.vendorId]) {
-          map[a.vendorId].allocatedSlots += Number(a.allocatedSlots) || 0;
+      getAllocationEntries(s).forEach((entry) => {
+        if (entry.vendorId && map[entry.vendorId]) {
+          map[entry.vendorId].allocatedSlots += entry.slots;
         }
       });
     });
@@ -272,10 +291,7 @@ export const CentralDashboardView: React.FC<CentralDashboardViewProps> = ({ onNa
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {slotQueue.slice(0, 6).map((slot: any) => {
-                      const allocated = (slot.allocations || []).reduce(
-                        (sum: number, a: any) => sum + (Number(a.allocatedSlots) || 0),
-                        0
-                      );
+                      const allocated = getAllocatedTotal(slot);
                       const assigned = Number(slot.assignedCount ?? slot.totalAssigned ?? 0);
                       const requested = Number(slot.requestedSlots || 0);
                       const needsAlloc = allocated < requested;
