@@ -56,6 +56,7 @@ export const api = {
 
   // Master Data
   getDepartments: () => apiClient.get('/masters/departments'),
+  getLocations: () => apiClient.get('/masters/locations'),
   getTests: () => apiClient.get('/masters/tests'),
   getClinics: () => apiClient.get('/masters/clinics'),
   getRates: () => apiClient.get('/masters/rates'),
@@ -150,6 +151,16 @@ export const api = {
     getSettings: () => apiClient.get('/admin/settings'),
     updateSettings: (data: any) => apiClient.patch('/admin/settings', data),
     expireSlot: (id: string) => apiClient.post(`/admin/slots/${id}/expire`),
-    restoreSlot: (id: string) => apiClient.post(`/admin/slots/${id}/restore`)
+    restoreSlot: (id: string) => apiClient.post(`/admin/slots/${id}/restore`),
+    getLocations: () => apiClient.get('/admin/locations'),
+    createLocation: (data: { name: string; region?: string; code?: string }) => apiClient.post('/admin/locations', data),
+    updateLocation: (id: string, data: { name?: string; region?: string; code?: string; isActive?: boolean }) => apiClient.patch(`/admin/locations/${id}`, data),
+    deleteLocation: (id: string) => apiClient.delete(`/admin/locations/${id}`),
+    getEmployees: (params?: { q?: string; department?: string; status?: string; limit?: number; offset?: number }) =>
+      apiClient.get('/admin/employees', { params }),
+    createEmployee: (data: any) => apiClient.post('/admin/employees', data),
+    updateEmployee: (id: string, data: any) => apiClient.patch(`/admin/employees/${id}`, data),
+    deleteEmployee: (id: string) => apiClient.delete(`/admin/employees/${id}`),
+    bulkImportEmployees: (employees: any[]) => apiClient.post('/admin/employees/bulk', { employees })
   }
 };

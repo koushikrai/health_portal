@@ -1264,124 +1264,132 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
         </div>
       )}
 
-      {/* 3A. STANDARD REQUESTS SPLIT VIEW */}
-      {requestMode === 'standard' && activeBatch && (
-      <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
-        {/* LEFT COLUMN: CLEARANCE BATCHES LIST - Compact width so table workspace gets maximum space */}
-        <div className="w-full lg:w-[275px] xl:w-[290px] shrink-0 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col h-[780px]">
-          {/* Header */}
-          <div className="flex items-center justify-between shrink-0 mb-3">
-            <div className="flex items-center gap-1.5">
-              <h2 className="font-display font-extrabold text-xs text-slate-800 uppercase tracking-wider">
-                Clearance Batches
+      {/* 3A. STANDARD REQUESTS — CLICK & OPEN FULL-WIDTH VIEW (No Left Sidebar Block) */}
+      {requestMode === 'standard' && !selectedBatchId && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-4 w-full">
+          {/* Header & Search */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display font-extrabold text-sm text-slate-900">
+                Clearance Requests
               </h2>
-              <span className="h-5 w-5 rounded-full bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-xs">
                 {filteredBatches.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setSelectedPlant('ALL')}
-              className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[15px]">filter_list</span>
-              <span>Filter</span>
-            </button>
-          </div>
 
-          {/* Search Box */}
-          <div className="relative shrink-0 mb-3">
-            <span className="material-symbols-outlined absolute left-2.5 top-2 text-slate-400 text-[15px]">
-              search
-            </span>
-            <input
-              type="text"
-              placeholder="Search batches..."
-              value={batchSearch}
-              onChange={(e) => setBatchSearch(e.target.value)}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl pl-8 pr-2.5 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-secondary"
-            />
-          </div>
-
-          {/* Batch Cards List - Scrollable Container with Infinite Scroll */}
-          <div
-            ref={batchListScrollRef}
-            className="flex-1 overflow-y-auto space-y-2.5 pr-1 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-200 [&::-webkit-scrollbar-thumb]:rounded-full"
-          >
-            {batchListSlice.visibleItems.map((batch) => {
-              const isSelected = batch.id === activeBatch.id;
-              const percent = batch.totalEmployees > 0 ? Math.round((batch.assignedCount / batch.totalEmployees) * 100) : 0;
-
-              return (
-                <div
-                  key={batch.id}
-                  onClick={() => setSelectedBatchId(batch.id)}
-                  className={`p-3 rounded-xl border transition-all cursor-pointer relative ${
-                    isSelected
-                      ? 'bg-orange-50/20 border-secondary ring-2 ring-secondary/20 shadow-xs'
-                      : 'bg-white border-slate-200 hover:bg-slate-50/60'
-                  }`}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative">
+                <span className="material-symbols-outlined absolute left-2.5 top-2 text-slate-400 text-[16px]">
+                  search
+                </span>
+                <input
+                  type="text"
+                  placeholder="Search batch ID, title, plant..."
+                  value={batchSearch}
+                  onChange={(e) => setBatchSearch(e.target.value)}
+                  className="bg-slate-50/70 border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-secondary w-64"
+                />
+              </div>
+              {selectedPlant !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPlant('ALL')}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  <div className="flex items-start justify-between gap-1.5">
-                    <span className="font-mono text-[11px] font-extrabold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                      {batch.id}
-                    </span>
-                    <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${
-                      batch.assignedCount === batch.totalEmployees
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : batch.assignedCount > 0
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : 'bg-rose-50 text-rose-700 border-rose-200'
-                    }`}>
-                      {batch.assignedCount === batch.totalEmployees
-                        ? 'Assigned'
-                        : batch.assignedCount > 0
-                        ? `Assigned (${batch.assignedCount}/${batch.totalEmployees})`
-                        : 'Not assigned'}
-                    </span>
-                  </div>
+                  <span>Clear Filter</span>
+                </button>
+              )}
+            </div>
+          </div>
 
-                  <h3 className="font-display font-bold text-xs text-slate-900 mt-1.5 truncate" title={batch.title}>
-                    {batch.title}
-                  </h3>
-                  <p className="text-[10.5px] text-slate-500 mt-0.5 truncate" title={`${batch.requestedDate} • ${batch.plant}`}>
-                    Requested {batch.requestedDate} &bull; {batch.plant}
-                  </p>
-
-                  {/* Progress Metric & Bar */}
-                  <div className="mt-2.5 space-y-1">
-                    <div className="flex items-center justify-between text-[10.5px]">
-                      <span className="text-slate-500">Pending / Total</span>
-                      <span className="font-mono font-bold text-slate-800">
-                        {batch.unassignedCount} / {batch.totalEmployees}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-secondary rounded-full transition-all duration-300"
-                        style={{ width: `${percent}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Footer */}
-                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px] text-slate-500 font-medium">
-                    <span className="truncate max-w-[110px]" title={batch.protocolType}>{batch.protocolType}</span>
-                    <span
-                      className={`font-bold whitespace-nowrap ${
-                        batch.isOverdue
-                          ? 'text-rose-600'
-                          : isSelected
-                          ? 'text-secondary'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      {batch.subStatus}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+          {/* Full-Width Click-to-Open Batches Table */}
+          <div ref={batchListScrollRef} className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-y border-slate-200 text-[10.5px] uppercase font-bold text-slate-500">
+                  <th className="py-2.5 px-3.5">Batch ID</th>
+                  <th className="py-2.5 px-3">Request Title &amp; Facility</th>
+                  <th className="py-2.5 px-3">Requested</th>
+                  <th className="py-2.5 px-3">Protocol</th>
+                  <th className="py-2.5 px-3">Assigned / Total</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-3.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {batchListSlice.visibleItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
+                      No clearance batches found.
+                    </td>
+                  </tr>
+                ) : (
+                  batchListSlice.visibleItems.map((batch) => {
+                    const percent =
+                      batch.totalEmployees > 0 ? Math.round((batch.assignedCount / batch.totalEmployees) * 100) : 0;
+                    return (
+                      <tr
+                        key={batch.id}
+                        onClick={() => setSelectedBatchId(batch.id)}
+                        className="hover:bg-[#FFF3EA]/50 cursor-pointer transition-colors group"
+                      >
+                        <td className="py-3 px-3.5">
+                          <span className="font-mono text-[11.5px] font-extrabold text-primary bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            {batch.id}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900 group-hover:text-secondary transition-colors">
+                            {batch.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500">{batch.plant}</div>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{batch.requestedDate}</td>
+                        <td className="py-3 px-3 text-slate-600">{batch.protocolType}</td>
+                        <td className="py-3 px-3 min-w-[140px]">
+                          <div className="flex items-center justify-between text-[11px] mb-1">
+                            <span className="font-mono font-bold text-slate-800">
+                              {batch.assignedCount} / {batch.totalEmployees}
+                            </span>
+                            <span className="text-slate-500">{percent}% assigned</span>
+                          </div>
+                          <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-secondary rounded-full transition-all"
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                              batch.assignedCount === batch.totalEmployees
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : batch.assignedCount > 0
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            {batch.assignedCount === batch.totalEmployees
+                              ? 'Assigned'
+                              : batch.assignedCount > 0
+                              ? `Assigned (${batch.assignedCount}/${batch.totalEmployees})`
+                              : 'Not assigned'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3.5 text-right">
+                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 group-hover:bg-secondary text-slate-700 group-hover:text-white font-semibold text-xs transition-colors whitespace-nowrap">
+                            <span>Open</span>
+                            <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
             <InfiniteScrollSentinel
               hasMore={batchListSlice.hasMore}
               onLoadMore={batchListSlice.loadMore}
@@ -1392,9 +1400,24 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
             />
           </div>
         </div>
+      )}
 
-        {/* RIGHT COLUMN: SELECTED BATCH DISPATCH WORKSPACE - Expanded to fit table without horizontal scroll */}
-        <div className="flex-1 min-w-0 w-full bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-4">
+      {/* 3B. SELECTED BATCH FULL-WIDTH DISPATCH WORKSPACE */}
+      {requestMode === 'standard' && selectedBatchId && activeBatch && (
+      <div className="w-full space-y-3">
+        <div>
+          <button
+            type="button"
+            onClick={() => setSelectedBatchId('')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+            <span>Back to All Batches</span>
+          </button>
+        </div>
+
+        {/* FULL-WIDTH SELECTED BATCH WORKSPACE */}
+        <div className="w-full bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-4">
           {/* 1. Selected Batch Header */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
             <div>

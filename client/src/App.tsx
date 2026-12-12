@@ -13,9 +13,12 @@ import { InvoiceClearanceView } from './views/InvoiceClearanceView';
 import { AuditLogView } from './views/AuditLogView';
 import { ReportsView } from './views/ReportsView';
 import { ReportUpdatesView } from './views/ReportUpdatesView';
+import { BatchDetailView } from './views/BatchDetailView';
 import { RatesView } from './views/RatesView';
 import { LoginView } from './views/LoginView';
 import { AdminView } from './views/AdminView';
+import { AdminEmployeeMasterPanel } from './components/admin/AdminEmployeeMasterPanel';
+import { AdminLocationsPanel } from './components/admin/AdminLocationsPanel';
 import { SlotPortalView } from './views/SlotPortalView';
 import { NotFoundView } from './views/NotFoundView';
 import { AccessRestrictedGuardrail } from './components/common/AccessRestrictedGuardrail';
@@ -29,17 +32,17 @@ export interface RoleConfig {
 
 export const ROLE_CONFIGS: Record<string, RoleConfig> = {
   HR: {
-    allowedTabs: ['dashboard', 'intake', 'slots', 'report-updates'],
+    allowedTabs: ['dashboard', 'intake', 'slots', 'report-updates', 'batches'],
     defaultTab: 'dashboard',
     label: 'HR Coordinator'
   },
   REQUESTER: {
-    allowedTabs: ['dashboard', 'intake', 'requests', 'reports'],
+    allowedTabs: ['dashboard', 'intake', 'requests', 'reports', 'batches'],
     defaultTab: 'intake',
     label: 'HSE Coordinator'
   },
   CENTRAL: {
-    allowedTabs: ['slots', 'requests', 'reports', 'dashboard'],
+    allowedTabs: ['slots', 'requests', 'reports', 'dashboard', 'batches'],
     defaultTab: 'slots',
     label: 'Central Medical Team'
   },
@@ -54,7 +57,7 @@ export const ROLE_CONFIGS: Record<string, RoleConfig> = {
     label: 'Finance Controller'
   },
   ADMIN: {
-    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports', 'report-updates', 'clinic', 'finance', 'rates', 'suppliers', 'audit', 'admin'],
+    allowedTabs: ['dashboard', 'intake', 'slots', 'requests', 'reports', 'report-updates', 'batches', 'clinic', 'finance', 'rates', 'suppliers', 'employees', 'locations', 'audit', 'admin'],
     defaultTab: 'admin',
     label: 'System Administrator'
   }
@@ -197,11 +200,14 @@ export function App() {
     requests: 'Requests Queue',
     reports: 'Report Library',
     'report-updates': 'Report Updates',
+    batches: 'Batch Report Details',
     slots: 'Medical Slot Portal',
     clinic: 'Clinic Portal',
     finance: 'Invoice Clearance',
     rates: 'Rates & Wage Bands',
     suppliers: 'Clinics & Contracts',
+    employees: 'Employee Master',
+    locations: 'KSA Locations',
     audit: 'System Audit Log',
     admin: 'System Administration'
   };
@@ -268,6 +274,8 @@ export function App() {
               <Route path="/requests" element={<RequestsQueueView userRole={userRole} />} />
               <Route path="/reports" element={<ReportsView />} />
               <Route path="/report-updates" element={<ReportUpdatesView />} />
+              <Route path="/report-updates/:batchId" element={<ReportUpdatesView />} />
+              <Route path="/batches/:batchId" element={<BatchDetailView />} />
               <Route path="/slots" element={<SlotPortalView userRole={userRole} userName={userName} onSwitchRole={handleSwitchRole} />} />
               <Route
                 path="/clinic"
@@ -282,6 +290,8 @@ export function App() {
               <Route path="/finance" element={<InvoiceClearanceView />} />
               <Route path="/rates" element={<RatesView />} />
               <Route path="/suppliers" element={<SuppliersView />} />
+              <Route path="/employees" element={<AdminEmployeeMasterPanel standalone />} />
+              <Route path="/locations" element={<AdminLocationsPanel standalone />} />
               <Route path="/audit" element={<AuditLogView />} />
               <Route path="/admin" element={<AdminView userRole={userRole} />} />
               {/* Fallback to NotFound */}

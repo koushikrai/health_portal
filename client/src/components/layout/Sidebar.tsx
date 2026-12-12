@@ -36,6 +36,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'finance', label: 'Invoice Clearance', icon: 'receipt_long', allowedRoles: ['FINANCE', 'ADMIN'] },
     { id: 'rates', label: 'Rates & Wage Bands', icon: 'calculate', allowedRoles: ['ADMIN'] },
     { id: 'suppliers', label: 'Clinics & Contracts', icon: 'domain', allowedRoles: ['ADMIN'] },
+    { id: 'employees', label: 'Employee Master', icon: 'badge', allowedRoles: ['ADMIN'] },
+    { id: 'locations', label: 'KSA Locations', icon: 'location_on', allowedRoles: ['ADMIN'] },
     { id: 'audit', label: 'System Audit Log', icon: 'history', allowedRoles: ['ADMIN'] },
     { id: 'admin', label: 'Administration', icon: 'admin_panel_settings', badge: 'Master', allowedRoles: ['ADMIN'] },
   ];

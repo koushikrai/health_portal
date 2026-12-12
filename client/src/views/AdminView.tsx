@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { AdminEmployeeMasterPanel } from '../components/admin/AdminEmployeeMasterPanel';
+import { AdminLocationsPanel } from '../components/admin/AdminLocationsPanel';
 
 interface AdminViewProps {
   userRole: string;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
-  const [activeTab, setActiveTab] = useState<'users' | 'clinics' | 'matrix' | 'settings'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'clinics' | 'employees' | 'locations' | 'matrix' | 'settings'>('users');
   const [loading, setLoading] = useState<boolean>(true);
   const [stats, setStats] = useState<any>(null);
 
@@ -467,6 +469,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
         </button>
 
         <button
+          onClick={() => setActiveTab('employees')}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+            activeTab === 'employees'
+              ? 'border-secondary text-secondary'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px]">badge</span>
+          <span>Employee Master</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('locations')}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+            activeTab === 'locations'
+              ? 'border-secondary text-secondary'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px]">location_on</span>
+          <span>KSA Locations</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('matrix')}
           className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all cursor-pointer ${
             activeTab === 'matrix'
@@ -494,6 +520,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
       {/* ========================================================= */}
       {/* TAB 1: USERS & IAM MANAGEMENT                            */}
       {/* ========================================================= */}
+      {activeTab === 'employees' && <AdminEmployeeMasterPanel />}
+      {activeTab === 'locations' && <AdminLocationsPanel />}
       {activeTab === 'users' && (
         <div className="space-y-4">
           {/* Controls Bar */}

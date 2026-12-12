@@ -3,7 +3,9 @@ import bcrypt from 'bcryptjs';
 import { Role } from '@prisma/client';
 import { AuditService } from '../services/auditService';
 import { SettingsService } from '../services/settingsService';
+import { LocationService } from '../services/locationService';
 import { UserRepository } from '../repositories/userRepository';
+import { EmployeeRepository } from '../repositories/employeeRepository';
 import { VendorRepository } from '../repositories/vendorRepository';
 import { RequestRepository } from '../repositories/requestRepository';
 import { ReportRepository } from '../repositories/reportRepository';
@@ -629,6 +631,352 @@ export class AdminController {
       return res.json({
         message: `Slot request '${id}' restored to active queue for ${settings.slotExpiryDays} days`,
         slotRequest: updated
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  // ==========================================
+  // 6. Dynamic Locations Management (KSA Regions & Sites)
+  // ==========================================
+  static async listLocations(req: Request, res: Response) {
+    try {
+      const locations = LocationService.listLocations(true);
+      return res.json({ locations });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  static async createLocation(req: Request, res: Response) {
+    try {
+      const { name, region, code } = req.body;
+      if (!name || !String(name).trim()) {
+        return res.status(400).json({ error: 'Location name is required' });
+      }
+      const location = LocationService.createLocation({
+        name: String(name).trim(),
+        region: region ? String(region).trim() : 'Eastern',
+        code: code ? String(code).trim() : undefined
+      });
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'CREATE_LOCATION',
+        entityType: 'Location',
+        entityId: location.id,
+        details: `Added dynamic KSA location '${location.name}' (${location.region})`
+      });
+
+      return res.status(201).json({ location, message: `Location "${location.name}" added successfully` });
+    } catch (e: any) {
+      return res.status(400).json({ error: e.message });
+    }
+  }
+
+  static async updateLocation(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const { name, region, code, isActive } = req.body;
+      const location = LocationService.updateLocation(id, {
+        name: name !== undefined ? String(name) : undefined,
+        region: region !== undefined ? String(region) : undefined,
+        code: code !== undefined ? String(code) : undefined,
+        isActive: isActive !== undefined ? Boolean(isActive) : undefined
+      });
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'UPDATE_LOCATION',
+        entityType: 'Location',
+        entityId: location.id,
+        details: `Updated dynamic KSA location '${location.name}' (${location.region})`
+      });
+
+      return res.json({ location, message: `Location "${location.name}" updated` });
+    } catch (e: any) {
+      return res.status(400).json({ error: e.message });
+    }
+  }
+
+  static async deleteLocation(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const removed = LocationService.deleteLocation(id);
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'DELETE_LOCATION',
+        entityType: 'Location',
+        entityId: id,
+        details: `Removed dynamic KSA location '${removed.name}'`
+      });
+
+      return res.json({ success: true, message: `Location "${removed.name}" removed` });
+    } catch (e: any) {
+      return res.status(404).json({ error: e.message });
+    }
+  }
+
+  // ==========================================
+  // 7. Employee Master Management (Single & Bulk Excel/CSV)
+  // ==========================================
+  static async listEmployees(req: Request, res: Response) {
+    try {
+      const search = req.query.q ? String(req.query.q) : '';
+      const department = req.query.department ? String(req.query.department) : 'ALL';
+      const status = req.query.status ? String(req.query.status) : 'ALL';
+      const limit = Math.min(Number(req.query.limit) || 50, 500);
+      const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+      const data = await EmployeeRepository.listAll({ search, department, status, limit, offset });
+      return res.json(data);
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  static async createEmployee(req: Request, res: Response) {
+    try {
+      const {
+        employeeNo,
+        name,
+        iqamaId,
+        department,
+        division,
+        position,
+        jobDesc,
+        employeeGroup,
+        nationality,
+        gender,
+        costCenter,
+        costCenterDesc,
+        status
+      } = req.body;
+
+      if (!employeeNo || !String(employeeNo).trim()) {
+        return res.status(400).json({ error: 'SAP ID (employeeNo) is required' });
+      }
+      if (!name || !String(name).trim()) {
+        return res.status(400).json({ error: 'Employee full name is required' });
+      }
+
+      const existing = await EmployeeRepository.findByEmployeeNo(String(employeeNo).trim());
+      if (existing) {
+        return res.status(409).json({
+          error: `An employee with SAP ID "${String(employeeNo).trim()}" already exists (${existing.name})`
+        });
+      }
+
+      const employee = await EmployeeRepository.createFull({
+        employeeNo: String(employeeNo).trim(),
+        name: String(name).trim(),
+        iqamaId: iqamaId ? String(iqamaId).trim() : null,
+        department: department ? String(department).trim() : null,
+        division: division ? String(division).trim() : null,
+        position: position ? String(position).trim() : null,
+        jobDesc: jobDesc ? String(jobDesc).trim() : null,
+        employeeGroup: employeeGroup ? String(employeeGroup).trim() : null,
+        nationality: nationality ? String(nationality).trim() : null,
+        gender: gender ? String(gender).trim() : null,
+        costCenter: costCenter ? String(costCenter).trim() : null,
+        costCenterDesc: costCenterDesc ? String(costCenterDesc).trim() : null,
+        status: status ? String(status).trim() : 'Active'
+      });
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'CREATE_EMPLOYEE',
+        entityType: 'Employee',
+        entityId: employee.id,
+        details: `Added employee ${employee.name} (SAP ID: ${employee.employeeNo}, Dept: ${employee.department || 'N/A'})`
+      });
+
+      return res.status(201).json({
+        employee,
+        message: `Employee ${employee.name} (${employee.employeeNo}) added to master database`
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  static async updateEmployee(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const existing = await EmployeeRepository.findById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Employee not found' });
+      }
+
+      const {
+        employeeNo,
+        name,
+        iqamaId,
+        department,
+        division,
+        position,
+        jobDesc,
+        employeeGroup,
+        nationality,
+        gender,
+        costCenter,
+        costCenterDesc,
+        status
+      } = req.body;
+
+      if (employeeNo && String(employeeNo).trim() !== existing.employeeNo) {
+        const conflict = await EmployeeRepository.findByEmployeeNo(String(employeeNo).trim());
+        if (conflict && conflict.id !== id) {
+          return res.status(409).json({
+            error: `SAP ID "${String(employeeNo).trim()}" is already assigned to ${conflict.name}`
+          });
+        }
+      }
+
+      const employee = await EmployeeRepository.update(id, {
+        employeeNo: employeeNo !== undefined ? String(employeeNo) : undefined,
+        name: name !== undefined ? String(name) : undefined,
+        iqamaId: iqamaId !== undefined ? (iqamaId ? String(iqamaId) : null) : undefined,
+        department: department !== undefined ? (department ? String(department) : null) : undefined,
+        division: division !== undefined ? (division ? String(division) : null) : undefined,
+        position: position !== undefined ? (position ? String(position) : null) : undefined,
+        jobDesc: jobDesc !== undefined ? (jobDesc ? String(jobDesc) : null) : undefined,
+        employeeGroup: employeeGroup !== undefined ? (employeeGroup ? String(employeeGroup) : null) : undefined,
+        nationality: nationality !== undefined ? (nationality ? String(nationality) : null) : undefined,
+        gender: gender !== undefined ? (gender ? String(gender) : null) : undefined,
+        costCenter: costCenter !== undefined ? (costCenter ? String(costCenter) : null) : undefined,
+        costCenterDesc: costCenterDesc !== undefined ? (costCenterDesc ? String(costCenterDesc) : null) : undefined,
+        status: status !== undefined ? String(status) : undefined
+      });
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'UPDATE_EMPLOYEE',
+        entityType: 'Employee',
+        entityId: employee.id,
+        details: `Updated employee master record ${employee.name} (SAP ID: ${employee.employeeNo})`
+      });
+
+      return res.json({
+        employee,
+        message: `Employee ${employee.name} (${employee.employeeNo}) updated`
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  static async deleteEmployee(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const result = await EmployeeRepository.deleteOrDeactivate(id);
+      if (!result) {
+        return res.status(404).json({ error: 'Employee not found' });
+      }
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: result.mode === 'deleted' ? 'DELETE_EMPLOYEE' : 'DEACTIVATE_EMPLOYEE',
+        entityType: 'Employee',
+        entityId: id,
+        details:
+          result.mode === 'deleted'
+            ? `Permanently removed employee ${result.employee.name} (${result.employee.employeeNo})`
+            : `Deactivated employee ${result.employee.name} (${result.employee.employeeNo}) because linked medical records exist`
+      });
+
+      return res.json({
+        success: true,
+        mode: result.mode,
+        message:
+          result.mode === 'deleted'
+            ? `Employee ${result.employee.name} (${result.employee.employeeNo}) removed from database`
+            : `Employee ${result.employee.name} has medical history and was set to Inactive`
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  static async bulkImportEmployees(req: Request, res: Response) {
+    try {
+      const { employees } = req.body;
+      if (!Array.isArray(employees) || employees.length === 0) {
+        return res.status(400).json({ error: 'An array of employees is required for bulk import' });
+      }
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      const skipped: Array<{ row: number; employeeNo?: string; reason: string }> = [];
+
+      for (let i = 0; i < employees.length; i++) {
+        const row = employees[i] || {};
+        const empNo = String(row.employeeNo || '').trim();
+        const name = String(row.name || '').trim();
+
+        if (!empNo) {
+          skipped.push({ row: i + 1, reason: 'Missing SAP ID (employeeNo)' });
+          continue;
+        }
+        if (!name) {
+          skipped.push({ row: i + 1, employeeNo: empNo, reason: 'Missing Employee Name' });
+          continue;
+        }
+
+        try {
+          const result = await EmployeeRepository.upsertByEmployeeNo({
+            employeeNo: empNo,
+            name,
+            iqamaId: row.iqamaId ? String(row.iqamaId).trim() : null,
+            department: row.department ? String(row.department).trim() : null,
+            division: row.division ? String(row.division).trim() : null,
+            position: row.position ? String(row.position).trim() : null,
+            jobDesc: row.jobDesc ? String(row.jobDesc).trim() : null,
+            employeeGroup: row.employeeGroup ? String(row.employeeGroup).trim() : null,
+            nationality: row.nationality ? String(row.nationality).trim() : null,
+            gender: row.gender ? String(row.gender).trim() : null,
+            costCenter: row.costCenter ? String(row.costCenter).trim() : null,
+            costCenterDesc: row.costCenterDesc ? String(row.costCenterDesc).trim() : null,
+            status: row.status ? String(row.status).trim() : 'Active'
+          });
+          if (result.mode === 'created') createdCount++;
+          else updatedCount++;
+        } catch (err: any) {
+          skipped.push({ row: i + 1, employeeNo: empNo, reason: err.message || 'Database error' });
+        }
+      }
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'BULK_IMPORT_EMPLOYEES',
+        entityType: 'Employee',
+        entityId: 'BULK',
+        details: `Bulk employee import completed: ${createdCount} created, ${updatedCount} updated, ${skipped.length} skipped`
+      });
+
+      return res.status(201).json({
+        success: true,
+        createdCount,
+        updatedCount,
+        skippedCount: skipped.length,
+        skipped,
+        message: `Imported ${createdCount} new and updated ${updatedCount} existing employees${skipped.length ? ` (${skipped.length} skipped)` : ''}`
       });
     } catch (e: any) {
       return res.status(500).json({ error: e.message });

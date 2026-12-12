@@ -40,6 +40,7 @@ router.get('/employees/:id/eligibility', auth_1.authenticate, (0, auth_1.require
 // 4. Reference & Master Data
 // ==========================================
 router.get('/masters/departments', auth_1.authenticate, mastersController_1.MastersController.getDepartments);
+router.get('/masters/locations', auth_1.authenticate, mastersController_1.MastersController.getLocations);
 router.get('/masters/tests', auth_1.authenticate, mastersController_1.MastersController.getTests);
 router.get('/masters/clinics', auth_1.authenticate, mastersController_1.MastersController.getClinics);
 router.get('/masters/rates', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.CENTRAL, client_1.Role.FINANCE]), mastersController_1.MastersController.getRates);
@@ -94,6 +95,17 @@ router.get('/admin/settings', auth_1.authenticate, (0, auth_1.requireRole)([clie
 router.patch('/admin/settings', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.updateSettingsSchema), adminController_1.AdminController.updateSettings);
 router.post('/admin/slots/:id/expire', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.expireSlot);
 router.post('/admin/slots/:id/restore', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.restoreSlot);
+// Dynamic KSA Locations (Admin)
+router.get('/admin/locations', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.listLocations);
+router.post('/admin/locations', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.createLocation);
+router.patch('/admin/locations/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.updateLocation);
+router.delete('/admin/locations/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.deleteLocation);
+// Employee Master Database (Admin Single + Bulk Excel/CSV)
+router.get('/admin/employees', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.listEmployees);
+router.post('/admin/employees', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.createEmployee);
+router.post('/admin/employees/bulk', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.bulkImportEmployees);
+router.patch('/admin/employees/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.updateEmployee);
+router.delete('/admin/employees/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.deleteEmployee);
 // ==========================================
 // 10. Medical Slot Portal & Advance Pre-Booking
 // ==========================================

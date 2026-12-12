@@ -1,0 +1,26 @@
+[
+  {
+    "id": "loc-eastern-ksa",
+    "name": "Eastern Region (KSA — Jubail / Dammam / Khobar)",
+    "region": "Eastern",
+    "code": "KSA-EAST",
+    "isActive": true,
+    "createdAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "id": "loc-western-ksa",
+    "name": "Western Region (KSA — Yanbu / Jeddah / Rabigh)",
+    "region": "Western",
+    "code": "KSA-WEST",
+    "isActive": true,
+    "createdAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "id": "loc-cd7a9d24",
+    "name": "test region",
+    "region": "Other",
+    "code": "KSA_TEST",
+    "isActive": true,
+    "createdAt": "2026-12-12T09:59:09.833Z"
+  }
+]

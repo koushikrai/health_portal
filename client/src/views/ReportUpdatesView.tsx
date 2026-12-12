@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
@@ -45,6 +46,10 @@ interface BatchGroup {
 }
 
 export const ReportUpdatesView: React.FC = () => {
+  const { batchId: routeBatchId } = useParams<{ batchId?: string }>();
+  const navigate = useNavigate();
+  const activeRouteBatchId = routeBatchId ? decodeURIComponent(routeBatchId) : null;
+
   const [viewMode, setViewMode] = useState<'batch' | 'employee'>('batch');
   const [requests, setRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -53,7 +58,10 @@ export const ReportUpdatesView: React.FC = () => {
   // Batch-wise filters (only batches with completed reports)
   const [batchStatusFilter, setBatchStatusFilter] = useState<'ALL' | 'COMPLETED' | 'IN_PROGRESS'>('ALL');
   const [batchSearch, setBatchSearch] = useState<string>('');
-  const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
+
+  // Standalone batch detail page filters
+  const [detailSearch, setDetailSearch] = useState<string>('');
+  const [detailFitnessFilter, setDetailFitnessFilter] = useState<'ALL' | 'FIT' | 'CONDITIONAL' | 'UNFIT'>('ALL');
 
   // Employee-wise filters (only completed reports)
   const [empSearch, setEmpSearch] = useState<string>('');
@@ -166,7 +174,7 @@ export const ReportUpdatesView: React.FC = () => {
     [allItems]
   );
 
-  // Group into BatchGroup[] — only batches that have at least 1 completed report, showing only completed employees inside
+  // Group into BatchGroup[] — only batches that have at least 1 completed report
   const batches: BatchGroup[] = useMemo(() => {
     const totalPerBatch: Record<string, number> = {};
     allItems.forEach((item) => {
@@ -224,12 +232,29 @@ export const ReportUpdatesView: React.FC = () => {
       });
   }, [allItems, completedItems]);
 
-  // Auto-expand first completed batch on initial load
-  useEffect(() => {
-    if (batches.length > 0 && expandedBatches.size === 0) {
-      setExpandedBatches(new Set([batches[0].batchId]));
-    }
-  }, [batches]);
+  // Active standalone batch (when opened via /report-updates/:batchId)
+  const selectedStandaloneBatch = useMemo(() => {
+    if (!activeRouteBatchId) return null;
+    return batches.find((b) => b.batchId === activeRouteBatchId) || null;
+  }, [batches, activeRouteBatchId]);
+
+  const filteredStandaloneItems = useMemo(() => {
+    if (!selectedStandaloneBatch) return [];
+    return selectedStandaloneBatch.items.filter((item) => {
+      if (detailFitnessFilter !== 'ALL' && item.fitness !== detailFitnessFilter) return false;
+      if (detailSearch.trim()) {
+        const q = detailSearch.toLowerCase();
+        return (
+          item.employeeName.toLowerCase().includes(q) ||
+          item.employeeNo.toLowerCase().includes(q) ||
+          item.iqamaId.toLowerCase().includes(q) ||
+          item.department.toLowerCase().includes(q) ||
+          item.clinicName.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [selectedStandaloneBatch, detailFitnessFilter, detailSearch]);
 
   // KPI metrics (completed only)
   const kpis = useMemo(() => {
@@ -284,15 +309,6 @@ export const ReportUpdatesView: React.FC = () => {
     });
   }, [completedItems, empFitnessFilter, empBatchFilter, empSearch]);
 
-  const toggleBatch = (batchId: string) => {
-    setExpandedBatches((prev) => {
-      const next = new Set(prev);
-      if (next.has(batchId)) next.delete(batchId);
-      else next.add(batchId);
-      return next;
-    });
-  };
-
   const formatDate = (iso?: string) => {
     if (!iso) return '—';
     try {
@@ -339,8 +355,11 @@ export const ReportUpdatesView: React.FC = () => {
     });
   };
 
-  const handleExportCsv = () => {
-    const rows = (viewMode === 'employee' ? filteredEmployees : filteredBatches.flatMap((b) => b.items)).map((i) => [
+  const handleExportCsv = (customItems?: ReportUpdateItem[], fileNamePrefix?: string) => {
+    const sourceItems =
+      customItems ||
+      (viewMode === 'employee' ? filteredEmployees : filteredBatches.flatMap((b) => b.items));
+    const rows = sourceItems.map((i) => [
       i.batchId,
       i.employeeName,
       i.employeeNo,
@@ -375,7 +394,7 @@ export const ReportUpdatesView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `medical-report-updates-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `${fileNamePrefix || 'medical-report-updates'}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -403,6 +422,226 @@ export const ReportUpdatesView: React.FC = () => {
     );
   };
 
+  // ========================================================
+  // STANDALONE BATCH REPORT PAGE (/report-updates/:batchId)
+  // ========================================================
+  if (activeRouteBatchId) {
+    return (
+      <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-5 text-slate-900">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/report-updates')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+            <span>Back to Report Updates</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => loadData(true)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs cursor-pointer transition-colors"
+            >
+              <span className={`material-symbols-outlined text-[16px] ${refreshing ? 'animate-spin' : ''}`}>
+                refresh
+              </span>
+              <span>Refresh</span>
+            </button>
+            {selectedStandaloneBatch && (
+              <button
+                type="button"
+                onClick={() => handleExportCsv(filteredStandaloneItems, selectedStandaloneBatch.batchId)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
+              >
+                <span className="material-symbols-outlined text-[16px]">download</span>
+                <span>Export CSV</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-500">
+            Loading batch report records...
+          </div>
+        ) : !selectedStandaloneBatch ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center space-y-3">
+            <div className="text-base font-bold text-slate-800">Batch "{activeRouteBatchId}" not found</div>
+            <p className="text-xs text-slate-500 m-0">No completed report updates found for this batch.</p>
+            <button
+              type="button"
+              onClick={() => navigate('/report-updates')}
+              className="px-4 py-2 rounded-lg bg-secondary text-white font-semibold text-xs cursor-pointer"
+            >
+              Return to Report Updates
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-md bg-primary text-white">
+                      {selectedStandaloneBatch.batchId}
+                    </span>
+                    <h1 className="text-lg font-bold text-slate-900 m-0">{selectedStandaloneBatch.testName}</h1>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                        selectedStandaloneBatch.batchStatus === 'COMPLETED'
+                          ? 'bg-[#e2f5e8] text-[#17803d]'
+                          : 'bg-[#e3eefb] text-[#1d5fa8]'
+                      }`}
+                    >
+                      {selectedStandaloneBatch.batchStatus === 'COMPLETED' ? 'Batch Completed' : 'In Progress'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {selectedStandaloneBatch.company} · Clinic:{' '}
+                    {selectedStandaloneBatch.clinics.join(', ') || 'Unassigned'} · Updated{' '}
+                    {formatDate(selectedStandaloneBatch.latestUpdate)}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
+                    {selectedStandaloneBatch.completed} / {selectedStandaloneBatch.total} Completed
+                  </span>
+                  {selectedStandaloneBatch.fitCount > 0 && (
+                    <span className="text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d] px-2 py-0.5 rounded-full">
+                      Fit: {selectedStandaloneBatch.fitCount}
+                    </span>
+                  )}
+                  {selectedStandaloneBatch.restrictedCount > 0 && (
+                    <span className="text-[11px] font-semibold bg-[#fff1d6] text-[#a15c00] px-2 py-0.5 rounded-full">
+                      Restricted: {selectedStandaloneBatch.restrictedCount}
+                    </span>
+                  )}
+                  {selectedStandaloneBatch.unfitCount > 0 && (
+                    <span className="text-[11px] font-semibold bg-[#fde4e1] text-[#b42318] px-2 py-0.5 rounded-full">
+                      Unfit: {selectedStandaloneBatch.unfitCount}
+                    </span>
+                  )}
+                  <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">
+                    📄 {selectedStandaloneBatch.pdfCount} PDF{selectedStandaloneBatch.pdfCount === 1 ? '' : 's'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="Search employee name, SAP ID, Iqama, department, clinic..."
+                  value={detailSearch}
+                  onChange={(e) => setDetailSearch(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-secondary w-full sm:w-80"
+                />
+                <select
+                  value={detailFitnessFilter}
+                  onChange={(e) => setDetailFitnessFilter(e.target.value as any)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-secondary cursor-pointer"
+                >
+                  <option value="ALL">All Fitness Results</option>
+                  <option value="FIT">Fit</option>
+                  <option value="CONDITIONAL">Restricted</option>
+                  <option value="UNFIT">Unfit</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                      <th className="py-2.5 px-4">Employee</th>
+                      <th className="py-2.5 px-3">SAP ID</th>
+                      <th className="py-2.5 px-3">Iqama Number</th>
+                      <th className="py-2.5 px-3">Clinic</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Fitness</th>
+                      <th className="py-2.5 px-3">Report Date</th>
+                      <th className="py-2.5 px-4 text-right">Certificate &amp; Report</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStandaloneItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-10 text-center text-slate-500 text-xs">
+                          No matching employee records found.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredStandaloneItems.map((item) => (
+                        <tr key={item.id} className="hover:bg-[#FFF3EA]/40 transition-colors">
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-slate-900">{item.employeeName}</div>
+                            <div className="text-[11px] text-slate-500">{item.department}</div>
+                          </td>
+                          <td className="py-3 px-3 font-mono font-semibold text-slate-800">{item.employeeNo}</td>
+                          <td className="py-3 px-3 font-mono text-slate-600">{item.iqamaId}</td>
+                          <td className="py-3 px-3 text-slate-700">{item.clinicName}</td>
+                          <td className="py-3 px-3">
+                            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d]">
+                              Completed
+                            </span>
+                          </td>
+                          <td className="py-3 px-3">{renderFitnessBadge(item.fitness)}</td>
+                          <td className="py-3 px-3 text-slate-600">{formatDate(item.testDate)}</td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1.5 justify-end">
+                              <button
+                                type="button"
+                                onClick={() => openCertificate(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-700 hover:text-secondary font-semibold text-[11.5px] cursor-pointer transition-colors"
+                              >
+                                <span className="material-symbols-outlined text-[14px]">workspace_premium</span>
+                                <span>Certificate</span>
+                              </button>
+                              {item.fileUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openReportPdf(item)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-[11.5px] cursor-pointer transition-colors"
+                                >
+                                  <span className="material-symbols-outlined text-[14px]">picture_as_pdf</span>
+                                  <span>Open Report</span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 italic px-1">No PDF</span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
+        {selectedPdfReport && (
+          <PdfReportViewerModal
+            report={selectedPdfReport}
+            onClose={() => setSelectedPdfReport(null)}
+          />
+        )}
+
+        {selectedCertificate && (
+          <CertificateModal
+            certificate={selectedCertificate}
+            onClose={() => setSelectedCertificate(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-5 text-slate-900">
       {/* Header Card */}
@@ -428,7 +667,7 @@ export const ReportUpdatesView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={handleExportCsv}
+              onClick={() => handleExportCsv()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
             >
               <span className="material-symbols-outlined text-[16px]">download</span>
@@ -507,10 +746,9 @@ export const ReportUpdatesView: React.FC = () => {
         </div>
       ) : viewMode === 'batch' ? (
         /* ========================================================
-           TAB 1: BATCH-WISE REPORT UPDATES
+           TAB 1: BATCH-WISE REPORT UPDATES (Click to Open Page)
            ======================================================== */
         <div className="space-y-4">
-          {/* Batch Filter Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-2xs">
             <div className="flex items-center gap-1.5 flex-wrap">
               {(
@@ -541,178 +779,80 @@ export const ReportUpdatesView: React.FC = () => {
                 placeholder="Search batch ID, test, clinic, or employee..."
                 value={batchSearch}
                 onChange={(e) => setBatchSearch(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-secondary w-64"
+                className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-secondary w-72"
               />
-              <button
-                type="button"
-                onClick={() => setExpandedBatches(new Set(filteredBatches.map((b) => b.batchId)))}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Expand All
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpandedBatches(new Set())}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Collapse All
-              </button>
             </div>
           </div>
 
-          {/* Batch Cards */}
           {filteredBatches.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
               No batches match the current filters.
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredBatches.map((batch) => {
-                const isExpanded = expandedBatches.has(batch.batchId);
-                return (
-                  <div
-                    key={batch.batchId}
-                    className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs"
-                  >
-                    {/* Batch Header */}
-                    <div
-                      onClick={() => toggleBatch(batch.batchId)}
-                      className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/80 transition-colors"
-                    >
-                      <div className="flex items-start gap-3">
-                        <span className="material-symbols-outlined text-slate-400 text-[20px] mt-0.5">
-                          {isExpanded ? 'expand_less' : 'expand_more'}
-                        </span>
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-primary/10 text-primary">
-                              {batch.batchId}
-                            </span>
-                            <h3 className="text-sm font-bold text-slate-900 m-0">{batch.testName}</h3>
-                            <span
-                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                                batch.batchStatus === 'COMPLETED'
-                                  ? 'bg-[#e2f5e8] text-[#17803d]'
-                                  : batch.batchStatus === 'IN_PROGRESS'
-                                  ? 'bg-[#e3eefb] text-[#1d5fa8]'
-                                  : 'bg-[#fff1d6] text-[#a15c00]'
-                              }`}
-                            >
-                              {batch.batchStatus === 'COMPLETED'
-                                ? 'Batch Completed'
-                                : batch.batchStatus === 'IN_PROGRESS'
-                                ? 'In Progress'
-                                : 'Pending'}
-                            </span>
-                          </div>
-                          <div className="text-xs text-slate-500 mt-1">
-                            {batch.company} · Clinic: {batch.clinics.join(', ') || 'Unassigned'} · Updated{' '}
-                            {formatDate(batch.latestUpdate)}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-wrap pl-8 md:pl-0">
-                        <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
-                          {batch.completed} / {batch.total} Completed
-                        </span>
-                        {batch.fitCount > 0 && (
-                          <span className="text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d] px-2 py-0.5 rounded-full">
-                            Fit: {batch.fitCount}
-                          </span>
-                        )}
-                        {batch.restrictedCount > 0 && (
-                          <span className="text-[11px] font-semibold bg-[#fff1d6] text-[#a15c00] px-2 py-0.5 rounded-full">
-                            Restricted: {batch.restrictedCount}
-                          </span>
-                        )}
-                        {batch.unfitCount > 0 && (
-                          <span className="text-[11px] font-semibold bg-[#fde4e1] text-[#b42318] px-2 py-0.5 rounded-full">
-                            Unfit: {batch.unfitCount}
-                          </span>
-                        )}
-                        <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">
-                          📄 {batch.pdfCount} PDF{batch.pdfCount === 1 ? '' : 's'}
-                        </span>
-                      </div>
+              {filteredBatches.map((batch) => (
+                <div
+                  key={batch.batchId}
+                  onClick={() => {
+                    setDetailSearch('');
+                    setDetailFitnessFilter('ALL');
+                    navigate(`/report-updates/${encodeURIComponent(batch.batchId)}`);
+                  }}
+                  className="bg-white border border-slate-200 hover:border-secondary hover:bg-[#FFF3EA]/30 rounded-2xl p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer transition-all group"
+                >
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white transition-colors">
+                        {batch.batchId}
+                      </span>
+                      <h3 className="text-sm font-bold text-slate-900 group-hover:text-secondary transition-colors m-0">
+                        {batch.testName}
+                      </h3>
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                          batch.batchStatus === 'COMPLETED'
+                            ? 'bg-[#e2f5e8] text-[#17803d]'
+                            : 'bg-[#e3eefb] text-[#1d5fa8]'
+                        }`}
+                      >
+                        {batch.batchStatus === 'COMPLETED' ? 'Batch Completed' : 'In Progress'}
+                      </span>
                     </div>
-
-                    {/* Expanded Employee Table */}
-                    {isExpanded && (
-                      <div className="border-t border-slate-200 overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
-                              <th className="py-2.5 px-4">Employee</th>
-                              <th className="py-2.5 px-3">SAP ID</th>
-                              <th className="py-2.5 px-3">Iqama Number</th>
-                              <th className="py-2.5 px-3">Clinic</th>
-                              <th className="py-2.5 px-3">Status</th>
-                              <th className="py-2.5 px-3">Fitness</th>
-                              <th className="py-2.5 px-3">Report Date</th>
-                              <th className="py-2.5 px-4 text-right">Certificate &amp; Report</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {batch.items.map((item) => (
-                              <tr key={item.id} className="hover:bg-[#FFF3EA]/40 transition-colors">
-                                <td className="py-2.5 px-4">
-                                  <div className="font-bold text-slate-900">{item.employeeName}</div>
-                                  <div className="text-[11px] text-slate-500">{item.department}</div>
-                                </td>
-                                <td className="py-2.5 px-3 font-mono font-semibold text-slate-800">{item.employeeNo}</td>
-                                <td className="py-2.5 px-3 font-mono text-slate-600">{item.iqamaId}</td>
-                                <td className="py-2.5 px-3 text-slate-700">{item.clinicName}</td>
-                                <td className="py-2.5 px-3">
-                                  <span
-                                    className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                      item.status === 'COMPLETED'
-                                        ? 'bg-[#e2f5e8] text-[#17803d]'
-                                        : 'bg-[#fff1d6] text-[#a15c00]'
-                                    }`}
-                                  >
-                                    {item.status === 'COMPLETED' ? 'Completed' : 'Pending'}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 px-3">{renderFitnessBadge(item.fitness)}</td>
-                                <td className="py-2.5 px-3 text-slate-600">{formatDate(item.testDate)}</td>
-                                <td className="py-2.5 px-4 text-right">
-                                  {item.status === 'COMPLETED' ? (
-                                    <div className="inline-flex items-center gap-1.5 justify-end">
-                                      <button
-                                        type="button"
-                                        onClick={() => openCertificate(item)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-700 hover:text-secondary font-semibold text-[11.5px] cursor-pointer transition-colors"
-                                      >
-                                        <span className="material-symbols-outlined text-[14px]">workspace_premium</span>
-                                        <span>Certificate</span>
-                                      </button>
-                                      {item.fileUrl ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => openReportPdf(item)}
-                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-[11.5px] cursor-pointer transition-colors"
-                                        >
-                                          <span className="material-symbols-outlined text-[14px]">picture_as_pdf</span>
-                                          <span>Open Report</span>
-                                        </button>
-                                      ) : (
-                                        <span className="text-[11px] text-slate-400 italic px-1">No PDF</span>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="text-[11px] text-slate-400 italic">Awaiting clinic</span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                    <div className="text-xs text-slate-500 mt-1">
+                      {batch.company} · Clinic: {batch.clinics.join(', ') || 'Unassigned'} · Updated{' '}
+                      {formatDate(batch.latestUpdate)}
+                    </div>
                   </div>
-                );
-              })}
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
+                      {batch.completed} / {batch.total} Completed
+                    </span>
+                    {batch.fitCount > 0 && (
+                      <span className="text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d] px-2 py-0.5 rounded-full">
+                        Fit: {batch.fitCount}
+                      </span>
+                    )}
+                    {batch.restrictedCount > 0 && (
+                      <span className="text-[11px] font-semibold bg-[#fff1d6] text-[#a15c00] px-2 py-0.5 rounded-full">
+                        Restricted: {batch.restrictedCount}
+                      </span>
+                    )}
+                    {batch.unfitCount > 0 && (
+                      <span className="text-[11px] font-semibold bg-[#fde4e1] text-[#b42318] px-2 py-0.5 rounded-full">
+                        Unfit: {batch.unfitCount}
+                      </span>
+                    )}
+                    <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">
+                      📄 {batch.pdfCount} PDF{batch.pdfCount === 1 ? '' : 's'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 group-hover:bg-secondary text-slate-700 group-hover:text-white font-semibold text-xs transition-colors whitespace-nowrap ml-1">
+                      <span>Open</span>
+                      <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -721,7 +861,6 @@ export const ReportUpdatesView: React.FC = () => {
            TAB 2: SINGLE EMPLOYEE-WISE REPORT UPDATES
            ======================================================== */
         <div className="space-y-4">
-          {/* Employee Filters Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 shadow-2xs">
             <input
               type="text"
@@ -754,7 +893,6 @@ export const ReportUpdatesView: React.FC = () => {
             </select>
           </div>
 
-          {/* Employee Report Updates Table */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
@@ -796,45 +934,35 @@ export const ReportUpdatesView: React.FC = () => {
                         <td className="py-3 px-3 text-slate-700">{item.testName}</td>
                         <td className="py-3 px-3 text-slate-700">{item.clinicName}</td>
                         <td className="py-3 px-3">
-                          <span
-                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              item.status === 'COMPLETED'
-                                ? 'bg-[#e2f5e8] text-[#17803d]'
-                                : 'bg-[#fff1d6] text-[#a15c00]'
-                            }`}
-                          >
-                            {item.status === 'COMPLETED' ? 'Completed' : 'Pending'}
+                          <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d]">
+                            Completed
                           </span>
                         </td>
                         <td className="py-3 px-3">{renderFitnessBadge(item.fitness)}</td>
                         <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{formatDate(item.testDate)}</td>
                         <td className="py-3 px-4 text-right">
-                          {item.status === 'COMPLETED' ? (
-                            <div className="inline-flex items-center gap-1.5 justify-end">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => openCertificate(item)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-700 hover:text-secondary font-semibold text-[11.5px] cursor-pointer transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">workspace_premium</span>
+                              <span>Certificate</span>
+                            </button>
+                            {item.fileUrl ? (
                               <button
                                 type="button"
-                                onClick={() => openCertificate(item)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF3EA] text-slate-700 hover:text-secondary font-semibold text-[11.5px] cursor-pointer transition-colors"
+                                onClick={() => openReportPdf(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-[11.5px] cursor-pointer transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[14px]">workspace_premium</span>
-                                <span>Certificate</span>
+                                <span className="material-symbols-outlined text-[14px]">picture_as_pdf</span>
+                                <span>Open Report</span>
                               </button>
-                              {item.fileUrl ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openReportPdf(item)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-[11.5px] cursor-pointer transition-colors"
-                                >
-                                  <span className="material-symbols-outlined text-[14px]">picture_as_pdf</span>
-                                  <span>Open Report</span>
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-slate-400 italic px-1">No PDF</span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 italic">Awaiting clinic</span>
-                          )}
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic px-1">No PDF</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))

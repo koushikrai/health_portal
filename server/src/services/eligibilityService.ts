@@ -1,10 +1,20 @@
 import prisma from '../prisma';
+import { RequestStatus } from '@prisma/client';
 
 export interface EligibilityResult {
   isEligible: boolean;
-  status: 'NO_PREVIOUS_RECORD' | 'ACTIVE_VALID' | 'EXPIRING_SOON' | 'EXPIRED';
+  status: 'NO_PREVIOUS_RECORD' | 'IN_PROCESS' | 'ACTIVE_VALID' | 'EXPIRING_SOON' | 'EXPIRED';
   canRequest: boolean;
   message: string;
+  activeRequest?: {
+    requestId: string;
+    status: string;
+    vendorName: string | null;
+    apptDate: Date | null;
+    needByDate: Date | null;
+    createdAt: Date;
+    testName: string;
+  };
   previousReport?: {
     reportId: string;
     testDate: Date;
@@ -26,7 +36,46 @@ export class EligibilityService {
       throw new Error(`Invalid medical test ID: ${testId}`);
     }
 
-    // Find latest completed report for this employee & test
+    // 1. Check if employee already has an in-process / allocated / assigned request for this test
+    const activeRequest = await prisma.medicalRequest.findFirst({
+      where: {
+        employeeId,
+        testId,
+        status: {
+          in: [RequestStatus.WAITING, RequestStatus.SUBMITTED, RequestStatus.SCHEDULED]
+        }
+      },
+      orderBy: {
+        createdAt: 'desc'
+      },
+      include: {
+        vendor: true
+      }
+    });
+
+    if (activeRequest) {
+      const stageDesc = activeRequest.vendor?.name
+        ? `already assigned/allocated to ${activeRequest.vendor.name} (${activeRequest.status})`
+        : `currently in process flow awaiting clinic allocation (${activeRequest.status})`;
+
+      return {
+        isEligible: false,
+        status: 'IN_PROCESS',
+        canRequest: false,
+        message: `Employee already has an active request (${activeRequest.id}) for ${test.name} — ${stageDesc}. Cannot create a new request while in process.`,
+        activeRequest: {
+          requestId: activeRequest.id,
+          status: activeRequest.status,
+          vendorName: activeRequest.vendor?.name || null,
+          apptDate: activeRequest.apptDate,
+          needByDate: activeRequest.needByDate,
+          createdAt: activeRequest.createdAt,
+          testName: test.name
+        }
+      };
+    }
+
+    // 2. Find latest completed report for this employee & test
     const latestReport = await prisma.medicalReport.findFirst({
       where: {
         employeeId,

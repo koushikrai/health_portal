@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { api } from '../api/client';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
 import { SlotAssignmentModal } from '../components/slots/SlotAssignmentModal';
 
 export const IntakeView: React.FC = () => {
+  const navigate = useNavigate();
   const [mode, setMode] = useState<'single' | 'bulk' | 'batches' | 'prebook'>('single');
 
   // Slot Assignment Modal State for Pre-Booked Quotas
@@ -23,6 +25,11 @@ export const IntakeView: React.FC = () => {
   const [preBookTitle, setPreBookTitle] = useState('Sadara Medical');
   const [preBookDept, setPreBookDept] = useState('PMTA');
   const [preBookPlant, setPreBookPlant] = useState('Sadara Complex (Jubail)');
+  const [availableLocations, setAvailableLocations] = useState<Array<{ id: string; name: string; region?: string }>>([
+    { id: 'loc-eastern-ksa', name: 'Eastern Region (KSA — Jubail / Dammam / Khobar)', region: 'Eastern' },
+    { id: 'loc-western-ksa', name: 'Western Region (KSA — Yanbu / Jeddah / Rabigh)', region: 'Western' }
+  ]);
+  const [preBookLocation, setPreBookLocation] = useState<string>('Eastern Region (KSA — Jubail / Dammam / Khobar)');
   const [preBookNeedBy, setPreBookNeedBy] = useState('2026-11-20');
   const [preBookNote, setPreBookNote] = useState('Advance capacity reservation for 50 unassigned workforce');
   const [preBookList, setPreBookList] = useState<any[]>([]);
@@ -37,7 +44,8 @@ export const IntakeView: React.FC = () => {
   const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [tests, setTests] = useState<any[]>([]);
   const [selectedTestId, setSelectedTestId] = useState('5004955');
-  const [clientSite, setClientSite] = useState('Sadara Complex (Jubail)');
+  const [clientSite, setClientSite] = useState('Sadara Chemical Complex (Jubail)');
+  const [ksaLocation, setKsaLocation] = useState<string>('');
   const [eligibility, setEligibility] = useState<any>(null);
   const [needByDate, setNeedByDate] = useState('');
   const [note, setNote] = useState('Annual gate pass medical clearance renewal');
@@ -54,6 +62,7 @@ export const IntakeView: React.FC = () => {
   // Bulk Upload State
   const [bulkText, setBulkText] = useState('');
   const [bulkRows, setBulkRows] = useState<any[]>([]);
+  const [bulkLocation, setBulkLocation] = useState<string>('');
   const [bulkValidating, setBulkValidating] = useState(false);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkSubmitted, setBulkSubmitted] = useState(false);
@@ -69,7 +78,23 @@ export const IntakeView: React.FC = () => {
 
   useEffect(() => {
     loadTests();
+    loadLocations();
   }, []);
+
+  const loadLocations = async () => {
+    try {
+      const res = await api.getLocations();
+      if (Array.isArray(res.data?.locations) && res.data.locations.length > 0) {
+        setAvailableLocations(res.data.locations);
+        setPreBookLocation(prev => {
+          const exists = res.data.locations.some((l: any) => l.name === prev);
+          return exists ? prev : res.data.locations[0].name;
+        });
+      }
+    } catch (e) {
+      console.error('Failed to load dynamic locations, using defaults:', e);
+    }
+  };
 
   const loadPreBookReservations = async () => {
     try {
@@ -100,10 +125,10 @@ export const IntakeView: React.FC = () => {
         title: matchedTest ? matchedTest.name : preBookTitle,
         testId: preBookTestId,
         department: preBookDept,
-        plant: preBookPlant,
+        plant: `${preBookPlant} (${preBookLocation})`,
         requestedSlots: preBookSlots,
         needByDate: preBookNeedBy || undefined,
-        note: preBookNote
+        note: `[Location: ${preBookLocation}] ${preBookNote}`
       });
 
       setPreBookSubmitted(true);
@@ -217,6 +242,16 @@ export const IntakeView: React.FC = () => {
   ) => {
     if (e) e.preventDefault();
     if (submitting || singleSubmitted || !selectedEmployee || !selectedTestId) return;
+    if (!ksaLocation) {
+      alert('Please select the employee KSA Location (Eastern Region or Western Region).');
+      return;
+    }
+
+    // Block if employee already has an in-process / allocated request
+    if (eligibility && eligibility.status === 'IN_PROCESS') {
+      setIsDuplicateModalOpen(true);
+      return;
+    }
 
     // Check if duplicate exists and not explicitly overridden
     if (eligibility && !eligibility.isEligible && !options?.override) {
@@ -235,13 +270,15 @@ export const IntakeView: React.FC = () => {
       setSubmitting(true);
       const empName = selectedEmployee.name;
       const empNo = selectedEmployee.employeeNo;
+      const mappedDepartment = selectedEmployee.department || selectedEmployee.division || 'PMTA';
       const finalNeedByDate = options?.overrideDate || needByDate;
       const finalNote = options?.overrideReason
-        ? `[Site: ${clientSite}] [OVERRIDE EXCEPTION: ${options.overrideReason}] ${note}`
-        : `[Site: ${clientSite}] ${note}`;
+        ? `[Location: ${ksaLocation}] [Site: ${clientSite}] [OVERRIDE EXCEPTION: ${options.overrideReason}] ${note}`
+        : `[Location: ${ksaLocation}] [Site: ${clientSite}] ${note}`;
 
       const res = await api.createRequest({
         employeeId: selectedEmployee.id,
+        department: mappedDepartment,
         testId: selectedTestId,
         needByDate: finalNeedByDate || undefined,
         note: finalNote,
@@ -251,7 +288,7 @@ export const IntakeView: React.FC = () => {
       setIsDuplicateModalOpen(false);
       setOverrideAuthorized(false);
       setSuccessMessage(
-        `Medical Request #${res.data.request.id} for ${empName} (${empNo}) successfully queued for Central Team clinic triage!`
+        `Medical Request #${res.data.request.id} for ${empName} (${empNo}) [${mappedDepartment} • ${ksaLocation}] successfully queued for Central Team clinic triage!`
       );
       // Reset selected employee and search to prevent duplicate submissions
       setSelectedEmployee(null);
@@ -259,6 +296,7 @@ export const IntakeView: React.FC = () => {
       setSearchResults([]);
       setEligibility(null);
       setNeedByDate('');
+      setKsaLocation('');
     } catch (e: any) {
       if (e.response?.status === 409) {
         setIsDuplicateModalOpen(true);
@@ -519,6 +557,10 @@ export const IntakeView: React.FC = () => {
 
   const handleSubmitBulk = async () => {
     if (bulkSubmitting || bulkSubmitted) return;
+    if (!bulkLocation) {
+      alert('Please select the KSA Location (Eastern Region or Western Region) before submitting.');
+      return;
+    }
     const validRows = bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN');
     if (validRows.length === 0) {
       alert('No valid rows ready to submit.');
@@ -529,16 +571,18 @@ export const IntakeView: React.FC = () => {
       setBulkSubmitting(true);
       const payload = validRows.map(r => ({
         employeeNo: r.employee ? r.employee.employeeNo : r.employeeNo,
+        department: r.employee ? (r.employee.department || r.employee.division || 'PMTA') : 'PMTA',
         testId: r.test ? r.test.id : '5004959',
         needByDate: r.needBy || undefined,
-        note: r.note
+        note: `[Location: ${bulkLocation}] ${r.note || 'Bulk roster upload'}`
       }));
 
       const res = await api.bulkCreateRequests(payload);
       setBulkSubmitted(true);
-      setBulkSuccess(`Successfully uploaded and queued ${res.data.count} medical clearance requests to Central Team!`);
+      setBulkSuccess(`Successfully uploaded and queued ${res.data.count} medical clearance requests (${bulkLocation}) to Central Team!`);
       setBulkRows([]);
       setBulkText('');
+      setBulkLocation('');
       setUploadedFileName('');
       setUploadedFileSize('');
       setUploadError('');
@@ -782,12 +826,16 @@ export const IntakeView: React.FC = () => {
                     <span className="font-mono font-bold text-[#1B2430]">{selectedEmployee.iqamaId || '—'}</span>
                   </div>
                   <div className="p-2 rounded-lg bg-white border border-[#DDE3E9]">
-                    <span className="text-[10px] text-[#5A6472] uppercase font-semibold block">Division</span>
-                    <span className="font-medium text-[#1B2430] truncate block">{selectedEmployee.division || 'PMTA'}</span>
+                    <span className="text-[10px] text-[#5A6472] uppercase font-semibold block">Department</span>
+                    <span className="font-bold text-[#1B2430] truncate block">
+                      {selectedEmployee.department || selectedEmployee.division || '—'}
+                    </span>
                   </div>
                   <div className="p-2 rounded-lg bg-white border border-[#DDE3E9]">
-                    <span className="text-[10px] text-[#5A6472] uppercase font-semibold block">Cost Center</span>
-                    <span className="font-mono font-bold text-[#1B2430]">{selectedEmployee.costCenter || '1004'}</span>
+                    <span className="text-[10px] text-[#5A6472] uppercase font-semibold block">Division / Cost Center</span>
+                    <span className="font-mono font-bold text-[#1B2430] truncate block">
+                      {selectedEmployee.division || 'PMTA'} &bull; {selectedEmployee.costCenter || '1004'}
+                    </span>
                   </div>
                 </div>
                 <div className="p-2 rounded-lg bg-white border border-[#DDE3E9] text-xs flex items-center justify-between">
@@ -836,6 +884,46 @@ export const IntakeView: React.FC = () => {
               </div>
             </div>
 
+            {/* Auto-Mapped Department (from SAP ID) + Required KSA Location */}
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="dept-auto">
+                  Department
+                </label>
+                <input
+                  id="dept-auto"
+                  type="text"
+                  readOnly
+                  value={
+                    selectedEmployee
+                      ? selectedEmployee.department || selectedEmployee.division || 'Unassigned'
+                      : ''
+                  }
+                  placeholder="Auto-populated from SAP ID"
+                  className="w-full border border-[#DDE3E9] bg-slate-50 rounded-lg px-3 py-2 text-[13px] font-semibold text-[#1B2430] min-h-[44px] cursor-not-allowed focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="ksa-loc-sel">
+                  Location (KSA Region) *
+                </label>
+                <select
+                  id="ksa-loc-sel"
+                  value={ksaLocation}
+                  onChange={(e) => setKsaLocation(e.target.value)}
+                  className={`w-full border bg-white rounded-lg px-3 py-2 text-[13px] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs font-semibold ${
+                    !ksaLocation ? 'border-amber-300 text-slate-500' : 'border-[#C5CED7] text-[#1B2430]'
+                  }`}
+                >
+                  <option value="">Select KSA Location...</option>
+                  {availableLocations.map((loc) => (
+                    <option key={loc.id} value={loc.name}>{loc.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             {/* Medical test package */}
             <div className="mt-4">
               <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="pkg-sel">
@@ -881,6 +969,25 @@ export const IntakeView: React.FC = () => {
                     <span className="material-symbols-outlined text-[18px] text-emerald-600">verified</span>
                     <span><strong>Eligible for Clearance:</strong> {eligibility.message}</span>
                   </div>
+                ) : eligibility.status === 'IN_PROCESS' ? (
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-start justify-between gap-3 shadow-2xs">
+                    <div className="flex items-start gap-2.5">
+                      <span className="material-symbols-outlined text-[20px] text-rose-600 shrink-0 mt-0.5">block</span>
+                      <div>
+                        <div className="font-bold text-rose-900">
+                          Already In Process / Allocated ({eligibility.activeRequest?.requestId || 'Active Request'})
+                        </div>
+                        <div className="text-rose-800 mt-0.5">{eligibility.message}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsDuplicateModalOpen(true)}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs whitespace-nowrap shadow-xs cursor-pointer transition-colors"
+                    >
+                      View Active Status
+                    </button>
+                  </div>
                 ) : (
                   <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start justify-between gap-3 shadow-2xs">
                     <div className="flex items-start gap-2.5">
@@ -909,14 +1016,16 @@ export const IntakeView: React.FC = () => {
                   ? 'Request submitted successfully! Search or select another employee to submit again.'
                   : !selectedEmployee
                   ? 'Select an employee to enable submit'
+                  : !ksaLocation
+                  ? 'Select KSA location (Eastern or Western) to enable submit'
                   : 'Ready to submit for triage'}
               </span>
               <button
                 type="button"
-                disabled={submitting || singleSubmitted || !selectedEmployee}
+                disabled={submitting || singleSubmitted || !selectedEmployee || !ksaLocation}
                 onClick={handleSubmitSingle}
                 className={`px-5 py-2.5 rounded-lg text-[13px] font-semibold transition-all min-h-[44px] ${
-                  submitting || singleSubmitted || !selectedEmployee
+                  submitting || singleSubmitted || !selectedEmployee || !ksaLocation
                     ? 'bg-[#E6EBF0] text-[#5A6472] cursor-not-allowed'
                     : 'bg-secondary hover:bg-secondary-hover text-white shadow-xs cursor-pointer'
                 }`}
@@ -1215,7 +1324,20 @@ export const IntakeView: React.FC = () => {
                   <p className="text-xs text-slate-500">Review status before dispatching to Central Team.</p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    aria-label="Bulk Location (KSA Region)"
+                    value={bulkLocation}
+                    onChange={(e) => setBulkLocation(e.target.value)}
+                    className={`border bg-white rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-secondary cursor-pointer ${
+                      !bulkLocation ? 'border-amber-300 text-slate-500' : 'border-slate-300 text-slate-800'
+                    }`}
+                  >
+                    <option value="">Location (KSA Region) * — Select...</option>
+                    {availableLocations.map((loc) => (
+                      <option key={loc.id} value={loc.name}>{loc.name}</option>
+                    ))}
+                  </select>
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
                     {bulkRows.filter(r => r.status === 'READY').length} Ready
                   </span>
@@ -1224,10 +1346,10 @@ export const IntakeView: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    disabled={bulkSubmitting || bulkSubmitted || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0}
+                    disabled={bulkSubmitting || bulkSubmitted || !bulkLocation || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0}
                     onClick={handleSubmitBulk}
                     className={`font-bold text-xs px-6 py-2 rounded-xl shadow-sm transition-all flex items-center gap-2 ${
-                      bulkSubmitting || bulkSubmitted || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0
+                      bulkSubmitting || bulkSubmitted || !bulkLocation || bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN').length === 0
                         ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
                         : 'bg-secondary hover:bg-orange-600 text-white cursor-pointer'
                     }`}
@@ -1256,6 +1378,8 @@ export const IntakeView: React.FC = () => {
                       <th className="py-2.5 px-3">#</th>
                       <th className="py-2.5 px-3">SAP ID</th>
                       <th className="py-2.5 px-3">Matched Employee</th>
+                      <th className="py-2.5 px-3">Department</th>
+                      <th className="py-2.5 px-3">Location (KSA)</th>
                       <th className="py-2.5 px-3">Test Package</th>
                       <th className="py-2.5 px-3">Need-By</th>
                       <th className="py-2.5 px-3">Status</th>
@@ -1275,6 +1399,16 @@ export const IntakeView: React.FC = () => {
                             </div>
                           ) : (
                             <span className="text-red-500 font-medium">Unknown Employee</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-700">
+                          {row.employee ? (row.employee.department || row.employee.division || '—') : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs">
+                          {bulkLocation ? (
+                            <span className="font-semibold text-slate-700">{bulkLocation}</span>
+                          ) : (
+                            <span className="text-amber-600 italic text-[11px]">Select KSA region</span>
                           )}
                         </td>
                         <td className="py-2.5 px-3">
@@ -1407,7 +1541,25 @@ export const IntakeView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
+                    Location (KSA Region) *
+                  </label>
+                  <select
+                    value={preBookLocation}
+                    onChange={(e) => {
+                      setPreBookLocation(e.target.value);
+                      setPreBookSubmitted(false);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white cursor-pointer"
+                  >
+                    {availableLocations.map((loc) => (
+                      <option key={loc.id} value={loc.name}>{loc.name}</option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
                     Industrial Facility / Site
@@ -1673,34 +1825,44 @@ export const IntakeView: React.FC = () => {
             ) : (
               <div className="space-y-3">
                 {batches.map((batch) => {
-                  const isExpanded = expandedBatchIds.has(batch.id);
                   const progressPct = batch.totalEmployees > 0 ? Math.round((batch.doneCount / batch.totalEmployees) * 100) : 0;
+                  const protocolLabel =
+                    batch.protocolType || batch.employees?.[0]?.testName || batch.title || 'Medical Examination';
+                  const requestedDateLabel =
+                    batch.requestedDate ||
+                    (batch.uploadedAt
+                      ? new Date(batch.uploadedAt).toLocaleDateString('en-GB', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric'
+                        })
+                      : '—');
 
                   return (
                     <div
                       key={batch.id}
-                      className="border border-slate-200 rounded-2xl p-4 hover:border-slate-300 transition-all bg-white space-y-3"
+                      onClick={() => navigate(`/batches/${encodeURIComponent(batch.id)}`)}
+                      className="border border-slate-200 rounded-2xl p-4 hover:border-secondary hover:bg-[#FFF3EA]/30 transition-all bg-white cursor-pointer group"
                     >
-                      <div
-                        onClick={() => toggleBatchExpand(batch.id)}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer select-none"
-                      >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 select-none">
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-slate-900">{batch.id}</span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold text-slate-900 group-hover:text-secondary transition-colors">
+                              {batch.id}
+                            </span>
                             <span className="font-bold text-slate-800">&bull; {batch.title}</span>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                               {batch.plant}
                             </span>
                           </div>
-                          <div className="text-xs text-slate-400 flex items-center gap-3">
-                            <span>Protocol: <strong className="text-slate-600">{batch.protocolType}</strong></span>
-                            <span>Requested: <strong className="text-slate-600">{batch.requestedDate}</strong></span>
+                          <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap">
+                            <span>Protocol: <strong className="text-slate-600">{protocolLabel}</strong></span>
+                            <span>Requested: <strong className="text-slate-600">{requestedDateLabel}</strong></span>
                             <span>Total: <strong className="text-slate-800">{batch.totalEmployees} Workers</strong></span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-4">
                           <div className="text-right">
                             <div className="text-xs font-bold text-slate-800">
                               {batch.doneCount} of {batch.totalEmployees} Done ({progressPct}%)
@@ -1713,75 +1875,12 @@ export const IntakeView: React.FC = () => {
                             </div>
                           </div>
 
-                          <span className="material-symbols-outlined text-[20px] text-slate-400">
-                            {isExpanded ? 'expand_less' : 'expand_more'}
+                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 group-hover:bg-secondary text-slate-700 group-hover:text-white font-semibold text-xs transition-colors whitespace-nowrap">
+                            <span>Open</span>
+                            <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
                           </span>
                         </div>
                       </div>
-
-                      {/* Expanded Employees List */}
-                      {isExpanded && batch.employees && (
-                        <div className="pt-3 border-t border-slate-100 overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-semibold">
-                              <tr>
-                                <th className="py-2 px-3">SAP ID</th>
-                                <th className="py-2 px-3">Employee Name</th>
-                                <th className="py-2 px-3">Iqama</th>
-                                <th className="py-2 px-3">Department</th>
-                                <th className="py-2 px-3">Assigned Clinic</th>
-                                <th className="py-2 px-3">Card Status</th>
-                                <th className="py-2 px-3 text-right">Medical Report Action</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {batch.employees.map((emp: any) => (
-                                <tr key={emp.id} className="hover:bg-slate-50">
-                                  <td className="py-2 px-3 font-mono font-bold text-slate-800">{emp.empNo}</td>
-                                  <td className="py-2 px-3 font-semibold text-slate-900">{emp.name}</td>
-                                  <td className="py-2 px-3 font-mono text-slate-600">{emp.iqamaId || '-'}</td>
-                                  <td className="py-2 px-3 text-slate-600">{emp.dept}</td>
-                                  <td className="py-2 px-3 text-slate-700 font-medium">{emp.assignedClinicName || 'Unassigned'}</td>
-                                  <td className="py-2 px-3">
-                                    {emp.isCertified ? (
-                                      <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-emerald-100 text-emerald-800">
-                                        Certified Fit
-                                      </span>
-                                    ) : (
-                                      <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-amber-100 text-amber-800">
-                                        Pending Exam
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="py-2 px-3 text-right">
-                                    {emp.reportId || emp.pdfFileUrl ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => setSelectedPdfReport({
-                                          id: emp.reportId,
-                                          employeeName: emp.name,
-                                          iqamaNumber: emp.iqamaId || emp.empNo,
-                                          reportName: `Medical Clearance - ${batch.protocolType}`,
-                                          issueDate: 'Active',
-                                          expiryDate: 'Valid',
-                                          medicalCenterName: emp.assignedClinicName || 'Accredited Medical Center',
-                                          pdfUrl: emp.pdfFileUrl || null
-                                        })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-bold text-[10.5px] cursor-pointer"
-                                      >
-                                        <span className="material-symbols-outlined text-[13px]">picture_as_pdf</span>
-                                        <span>View Medical Report</span>
-                                      </button>
-                                    ) : (
-                                      <span className="text-[11px] text-slate-400 italic">Report Pending</span>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
                     </div>
                   );
                 })}
@@ -1797,10 +1896,96 @@ export const IntakeView: React.FC = () => {
         onClose={() => setSelectedPdfReport(null)}
       />
 
-      {/* Duplicate Clearance Warning Modal (Single Employee Request) */}
+      {/* Duplicate / In-Process Warning Modal (Single Employee Request) */}
       {isDuplicateModalOpen && eligibility && selectedEmployee && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden animate-scaleIn">
+            {eligibility.status === 'IN_PROCESS' ? (
+              <>
+                {/* IN-PROCESS BLOCKED HEADER */}
+                <div className="bg-gradient-to-r from-rose-600 to-orange-600 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center font-bold">
+                      <span className="material-symbols-outlined text-[24px] text-white">block</span>
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-base leading-tight">Employee Request Already In Process</h3>
+                      <p className="text-xs text-rose-100 mt-0.5">Duplicate submission blocked while active request is open</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsDuplicateModalOpen(false)}
+                    className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
+
+                {/* IN-PROCESS BODY */}
+                <div className="p-5 space-y-4 text-xs text-slate-700">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex items-center justify-between">
+                      <div className="font-bold text-slate-900 text-sm">{selectedEmployee.name}</div>
+                      <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 font-bold text-[10px] uppercase tracking-wider">
+                        In Process Flow
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 mt-2 text-slate-600 text-[11px]">
+                      <div><span className="text-slate-400">SAP ID:</span> <strong className="text-slate-800">{selectedEmployee.employeeNo}</strong></div>
+                      <div><span className="text-slate-400">Iqama:</span> <strong className="text-slate-800">{selectedEmployee.iqamaId || selectedEmployee.nationalId || '—'}</strong></div>
+                      <div><span className="text-slate-400">Department:</span> <strong className="text-slate-800">{selectedEmployee.department || selectedEmployee.division || '—'}</strong></div>
+                      <div><span className="text-slate-400">Plant / Site:</span> <strong className="text-slate-800">{selectedEmployee.division || clientSite}</strong></div>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1.5 text-[11px] text-rose-950">
+                    <div className="font-bold text-rose-900 mb-1 flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px] text-rose-600">pending_actions</span>
+                      <span>Active Request Details</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-rose-800">Active Request ID:</span>
+                      <strong className="font-mono">{eligibility.activeRequest?.requestId || '—'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-rose-800">Medical Test:</span>
+                      <strong>{eligibility.activeRequest?.testName || tests.find(t => t.id === selectedTestId)?.name || 'Medical Examination'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-rose-800">Workflow Status:</span>
+                      <strong className="uppercase">{eligibility.activeRequest?.status || 'IN PROCESS'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-rose-800">Assigned / Allocated Clinic:</span>
+                      <strong>{eligibility.activeRequest?.vendorName || 'Awaiting Central Team Allocation'}</strong>
+                    </div>
+                    {eligibility.activeRequest?.createdAt && (
+                      <div className="flex justify-between border-t border-rose-200/80 pt-1.5">
+                        <span className="text-rose-800">Requested On:</span>
+                        <strong>{new Date(eligibility.activeRequest.createdAt).toISOString().slice(0, 10)}</strong>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-[11.5px] text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-200">
+                    <strong>Cannot create a duplicate request:</strong> This employee is already allocated or in process for this medical test. Wait until the current request is completed or cancelled before submitting a new one.
+                  </div>
+                </div>
+
+                {/* IN-PROCESS FOOTER */}
+                <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setIsDuplicateModalOpen(false)}
+                    className="px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                  >
+                    Understood — Close
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
             {/* Modal Header */}
             <div className="bg-gradient-to-r from-amber-500 to-orange-500 p-5 text-white flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -1994,6 +2179,8 @@ export const IntakeView: React.FC = () => {
                 Cancel &amp; Keep Existing Certificate
               </button>
             </div>
+              </>
+            )}
           </div>
         </div>
       )}

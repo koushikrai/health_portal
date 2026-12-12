@@ -88,6 +88,7 @@ router.get(
 // 4. Reference & Master Data
 // ==========================================
 router.get('/masters/departments', authenticate, MastersController.getDepartments);
+router.get('/masters/locations', authenticate, MastersController.getLocations);
 router.get('/masters/tests', authenticate, MastersController.getTests);
 router.get('/masters/clinics', authenticate, MastersController.getClinics);
 router.get(
@@ -246,6 +247,19 @@ router.get('/admin/settings', authenticate, requireRole([Role.ADMIN]), AdminCont
 router.patch('/admin/settings', authenticate, requireRole([Role.ADMIN]), validateBody(updateSettingsSchema), AdminController.updateSettings);
 router.post('/admin/slots/:id/expire', authenticate, requireRole([Role.ADMIN]), AdminController.expireSlot);
 router.post('/admin/slots/:id/restore', authenticate, requireRole([Role.ADMIN]), AdminController.restoreSlot);
+
+// Dynamic KSA Locations (Admin)
+router.get('/admin/locations', authenticate, requireRole([Role.ADMIN]), AdminController.listLocations);
+router.post('/admin/locations', authenticate, requireRole([Role.ADMIN]), AdminController.createLocation);
+router.patch('/admin/locations/:id', authenticate, requireRole([Role.ADMIN]), AdminController.updateLocation);
+router.delete('/admin/locations/:id', authenticate, requireRole([Role.ADMIN]), AdminController.deleteLocation);
+
+// Employee Master Database (Admin Single + Bulk Excel/CSV)
+router.get('/admin/employees', authenticate, requireRole([Role.ADMIN]), AdminController.listEmployees);
+router.post('/admin/employees', authenticate, requireRole([Role.ADMIN]), AdminController.createEmployee);
+router.post('/admin/employees/bulk', authenticate, requireRole([Role.ADMIN]), AdminController.bulkImportEmployees);
+router.patch('/admin/employees/:id', authenticate, requireRole([Role.ADMIN]), AdminController.updateEmployee);
+router.delete('/admin/employees/:id', authenticate, requireRole([Role.ADMIN]), AdminController.deleteEmployee);
 
 // ==========================================
 // 10. Medical Slot Portal & Advance Pre-Booking

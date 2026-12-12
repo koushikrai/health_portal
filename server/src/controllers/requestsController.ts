@@ -51,8 +51,15 @@ export class RequestsController {
 
       if (!emp) return res.status(404).json({ error: 'Employee not found. Please provide employeeName to create new record.' });
 
-      // Duplicate Clearance Verification
+      // Duplicate / In-Process Clearance Verification
       const eligibility = await EligibilityService.check(emp.id, testId);
+      if (eligibility.status === 'IN_PROCESS') {
+        return res.status(409).json({
+          error: 'REQUEST_ALREADY_IN_PROCESS',
+          message: eligibility.message,
+          eligibility
+        });
+      }
       if (!eligibility.isEligible && !override) {
         const validUntil = eligibility.previousReport?.validUntil ? new Date(eligibility.previousReport.validUntil) : null;
         const isPostExpiry = Boolean(validUntil && needByDate && new Date(needByDate) >= validUntil);

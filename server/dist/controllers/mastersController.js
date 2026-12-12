@@ -2,7 +2,17 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MastersController = void 0;
 const masterRepository_1 = require("../repositories/masterRepository");
+const locationService_1 = require("../services/locationService");
 class MastersController {
+    static async getLocations(req, res) {
+        try {
+            const locations = locationService_1.LocationService.listLocations(false);
+            return res.json({ locations });
+        }
+        catch (e) {
+            return res.status(500).json({ error: e.message });
+        }
+    }
     static async getDepartments(req, res) {
         try {
             const departments = await masterRepository_1.MasterRepository.getDepartments();

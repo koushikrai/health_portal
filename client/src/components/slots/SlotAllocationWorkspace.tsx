@@ -75,6 +75,11 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
   // Batch Assignment Controls (Floating bottom card)
   const [targetClinicAllocation, setTargetClinicAllocation] = useState('AUTO');
   const [targetMobilizationDate, setTargetMobilizationDate] = useState('');
+  const [availableLocations, setAvailableLocations] = useState<Array<{ id: string; name: string; region?: string }>>([
+    { id: 'loc-eastern-ksa', name: 'Eastern Region (KSA — Jubail / Dammam / Khobar)', region: 'Eastern' },
+    { id: 'loc-western-ksa', name: 'Western Region (KSA — Yanbu / Jeddah / Rabigh)', region: 'Western' }
+  ]);
+  const [targetKsaLocation, setTargetKsaLocation] = useState<string>('');
   const [submittingBatch, setSubmittingBatch] = useState(false);
 
   // Duplicate Clearance Warning Modal State (Booked Slots Assignment)
@@ -105,8 +110,20 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
       loadSlotDetails();
       loadRoster();
       loadAllClinics();
+      loadLocations();
     }
   }, [isActive, slotId]);
+
+  const loadLocations = async () => {
+    try {
+      const res = await api.getLocations();
+      if (Array.isArray(res.data?.locations) && res.data.locations.length > 0) {
+        setAvailableLocations(res.data.locations);
+      }
+    } catch (e) {
+      console.error('Failed to load dynamic locations in slot workspace:', e);
+    }
+  };
 
   const showFeedback = (type: 'success' | 'error', text: string) => {
     setFeedbackMessage({ type, text });
@@ -289,6 +306,10 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
       showFeedback('error', 'Please select at least one employee from the roster table.');
       return;
     }
+    if (!targetKsaLocation) {
+      showFeedback('error', 'Please select the KSA Location (Eastern Region or Western Region) before assigning.');
+      return;
+    }
 
     const selectedList = rosterEmployees.filter((emp) =>
       selectedCandidateIds.has(emp.id || emp.employeeNo)
@@ -374,7 +395,7 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
     const payloadEmployees = candidatesToAssign.map((emp) => ({
       employeeNo: emp.employeeNo,
       name: emp.name,
-      department: emp.department
+      department: emp.department || emp.division || 'PMTA'
     }));
 
     try {
@@ -384,8 +405,8 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
         vendorId: targetClinicAllocation,
         apptDate: effectiveDate || undefined,
         note: options?.override
-          ? `Batch slot booking assignment [OVERRIDE: ${slotOverrideReason}] for ${slotData?.title || slotId}`
-          : `Batch slot booking assignment for ${slotData?.title || slotId}`,
+          ? `[Location: ${targetKsaLocation}] Batch slot booking assignment [OVERRIDE: ${slotOverrideReason}] for ${slotData?.title || slotId}`
+          : `[Location: ${targetKsaLocation}] Batch slot booking assignment for ${slotData?.title || slotId}`,
         override: options?.override,
         excludeDuplicates: options?.excludeDuplicates
       });
@@ -919,7 +940,50 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        Department
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={
+                          selectedCount > 0
+                            ? Array.from(
+                                new Set(
+                                  rosterEmployees
+                                    .filter((emp) => selectedCandidateIds.has(emp.id || emp.employeeNo))
+                                    .map((emp) => emp.department || emp.division || 'Unassigned')
+                                )
+                              ).join(', ')
+                            : ''
+                        }
+                        placeholder="Auto-populated from SAP ID"
+                        className="w-full bg-slate-100/80 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 cursor-not-allowed focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        Location (KSA Region) *
+                      </label>
+                      <select
+                        value={targetKsaLocation}
+                        onChange={(e) => setTargetKsaLocation(e.target.value)}
+                        className={`w-full border rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-orange-500 focus:bg-white shadow-2xs cursor-pointer ${
+                          !targetKsaLocation
+                            ? 'bg-amber-50/40 border-amber-300 text-slate-500'
+                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <option value="">Select KSA Location...</option>
+                        {availableLocations.map((loc) => (
+                          <option key={loc.id} value={loc.name}>{loc.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                         Target Clinic Allocation
@@ -2058,6 +2122,8 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50">
                   {duplicateCandidates.map((dup, idx) => {
                     const emp = dup.employee;
+                    const isInProcess = dup.eligibility?.status === 'IN_PROCESS';
+                    const activeReq = dup.eligibility?.activeRequest;
                     const prev = dup.eligibility?.previousReport;
                     const validDateStr = prev?.validUntil ? new Date(prev.validUntil).toISOString().slice(0, 10) : '—';
                     return (
@@ -2067,16 +2133,33 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                             <span>{emp.name || 'Candidate'}</span>
                             <span className="text-[11px] font-mono font-normal text-slate-500">({emp.employeeNo})</span>
                           </div>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
-                            {prev?.daysRemaining != null ? `${prev.daysRemaining} days left` : 'Active'}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              isInProcess ? 'bg-rose-100 text-rose-900' : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {isInProcess
+                              ? `In Process (${activeReq?.status || 'Active'})`
+                              : prev?.daysRemaining != null
+                              ? `${prev.daysRemaining} days left`
+                              : 'Active'}
                           </span>
                         </div>
-                        <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-slate-600">
-                          <div><span className="text-slate-400">Department:</span> {emp.department || '—'}</div>
-                          <div><span className="text-slate-400">Clinic:</span> {prev?.vendorName || 'Arrazi Medical Center'}</div>
-                          <div><span className="text-slate-400">Certificate ID:</span> <span className="font-mono">{prev?.reportId || 'REP-ACTIVE'}</span></div>
-                          <div><span className="text-slate-400">Valid Until:</span> <strong className="text-amber-900">{validDateStr}</strong></div>
-                        </div>
+                        {isInProcess ? (
+                          <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-slate-600">
+                            <div><span className="text-slate-400">Active Request:</span> <strong className="font-mono text-rose-800">{activeReq?.requestId || '—'}</strong></div>
+                            <div><span className="text-slate-400">Assigned Clinic:</span> <strong>{activeReq?.vendorName || 'Pending Allocation'}</strong></div>
+                            <div><span className="text-slate-400">Department:</span> {emp.department || '—'}</div>
+                            <div><span className="text-slate-400">Status:</span> <strong className="text-rose-800">Already in process flow</strong></div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-slate-600">
+                            <div><span className="text-slate-400">Department:</span> {emp.department || '—'}</div>
+                            <div><span className="text-slate-400">Clinic:</span> {prev?.vendorName || 'Arrazi Medical Center'}</div>
+                            <div><span className="text-slate-400">Certificate ID:</span> <span className="font-mono">{prev?.reportId || 'REP-ACTIVE'}</span></div>
+                            <div><span className="text-slate-400">Valid Until:</span> <strong className="text-amber-900">{validDateStr}</strong></div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

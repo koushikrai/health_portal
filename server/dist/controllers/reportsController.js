@@ -240,10 +240,15 @@ class ReportsController {
             if (files.length === 0) {
                 return res.status(400).json({ error: 'No PDF files uploaded. Please upload a folder or select PDF files.' });
             }
-            const { vendorId, testId, testDate, validityMonths } = req.body;
+            const { vendorId, testId, testDate, validityMonths, result: reqResult } = req.body;
             const clinicVendorId = (req.user?.role === 'CLINIC' && req.user.vendorId) ? req.user.vendorId : (vendorId || 'V1');
             const issueDate = testDate ? new Date(testDate) : new Date();
             const months = Number(validityMonths || 24);
+            const effectiveResult = reqResult === 'UNFIT'
+                ? client_1.ReportResult.UNFIT
+                : reqResult === 'CONDITIONAL'
+                    ? client_1.ReportResult.CONDITIONAL
+                    : client_1.ReportResult.FIT;
             let validUntil = new Date(issueDate);
             validUntil.setMonth(validUntil.getMonth() + months);
             // Verify or resolve MedicalTest
@@ -288,21 +293,36 @@ class ReportsController {
                             iqamaCandidate = employee.iqamaId || employee.employeeNo;
                     }
                 }
-                // Otherwise extract candidate Iqama number from filename or explicit employee identifier
+                // Otherwise extract candidate SAP ID or Iqama number from filename
                 if (!employee) {
                     const ext = path_1.default.extname(file.originalname);
-                    const baseName = path_1.default.basename(file.originalname, ext);
-                    const tenDigitMatch = baseName.match(/\b\d{10}\b/);
-                    if (!iqamaCandidate) {
-                        iqamaCandidate = tenDigitMatch ? tenDigitMatch[0] : baseName.trim();
+                    const baseName = path_1.default.basename(file.originalname, ext).trim();
+                    const tenDigitMatch = baseName.match(/\d{10}/);
+                    const sapDigitMatch = baseName.match(/\d{6,9}/);
+                    const candidateIdentifiers = [];
+                    if (iqamaCandidate)
+                        candidateIdentifiers.push(iqamaCandidate);
+                    if (baseName)
+                        candidateIdentifiers.push(baseName);
+                    if (sapDigitMatch && !candidateIdentifiers.includes(sapDigitMatch[0])) {
+                        candidateIdentifiers.push(sapDigitMatch[0]);
                     }
-                    // Search for matching employee by iqamaId or employeeNo via Data Tier
-                    employee = await employeeRepository_1.EmployeeRepository.findByIdOrBadge(iqamaCandidate);
+                    if (tenDigitMatch && !candidateIdentifiers.includes(tenDigitMatch[0])) {
+                        candidateIdentifiers.push(tenDigitMatch[0]);
+                    }
+                    for (const candidateId of candidateIdentifiers) {
+                        employee = await employeeRepository_1.EmployeeRepository.findByIdOrBadge(candidateId);
+                        if (employee) {
+                            iqamaCandidate = candidateId;
+                            break;
+                        }
+                    }
                     if (!employee) {
+                        const displayId = sapDigitMatch?.[0] || tenDigitMatch?.[0] || baseName;
                         unmatched.push({
                             fileName: file.originalname,
-                            extractedIqama: iqamaCandidate,
-                            reason: `No employee registered with Iqama or Badge ID "${iqamaCandidate}"`
+                            extractedIqama: displayId,
+                            reason: `No employee registered with SAP ID or Iqama "${displayId}"`
                         });
                         continue;
                     }
@@ -315,9 +335,9 @@ class ReportsController {
                         request = await requestRepository_1.RequestRepository.findLatestForEmployee(employee.id);
                     }
                     if (!request) {
-                        const reqCount = await requestRepository_1.RequestRepository.count();
+                        const nextReqId = await requestRepository_1.RequestRepository.getNextRequestId();
                         request = await requestRepository_1.RequestRepository.create({
-                            id: `MR-2026-${String(reqCount + 100).padStart(4, '0')}`,
+                            id: nextReqId,
                             employeeId: employee.id,
                             testId: targetTestId,
                             vendorId: clinicVendorId,
@@ -325,8 +345,8 @@ class ReportsController {
                         });
                     }
                 }
-                const repCount = await reportRepository_1.ReportRepository.count();
-                const repId = `REP-${String(repCount + 100).padStart(4, '0')}`;
+                const effectiveTestId = request.testId || targetTestId;
+                const repId = `REP-${Date.now().toString().slice(-6)}${String(matched.length + 1).padStart(2, '0')}`;
                 const relativeUrl = `/uploads/reports/${file.filename}`;
                 // Upsert MedicalReport via Data Tier
                 const report = await reportRepository_1.ReportRepository.upsert(request.id, {
@@ -334,20 +354,20 @@ class ReportsController {
                     requestId: request.id,
                     employeeId: employee.id,
                     vendorId: clinicVendorId,
-                    testId: targetTestId,
+                    testId: effectiveTestId,
                     testDate: issueDate,
                     validUntil,
                     fileUrl: relativeUrl,
-                    result: client_1.ReportResult.FIT,
-                    remarks: `Official PDF Certificate Uploaded [Iqama: ${employee.iqamaId || iqamaCandidate}]`
+                    result: effectiveResult,
+                    remarks: `Official PDF Certificate Uploaded [SAP ID: ${employee.employeeNo || iqamaCandidate}]`
                 }, {
                     vendorId: clinicVendorId,
-                    testId: targetTestId,
+                    testId: effectiveTestId,
                     testDate: issueDate,
                     validUntil,
                     fileUrl: relativeUrl,
-                    result: client_1.ReportResult.FIT,
-                    remarks: `Official PDF Certificate Uploaded [Iqama: ${employee.iqamaId || iqamaCandidate}]`
+                    result: effectiveResult,
+                    remarks: `Official PDF Certificate Uploaded [SAP ID: ${employee.employeeNo || iqamaCandidate}]`
                 });
                 // Mark request as completed
                 await requestRepository_1.RequestRepository.update(request.id, { status: client_1.RequestStatus.COMPLETED });

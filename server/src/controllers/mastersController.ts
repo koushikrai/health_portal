@@ -1,7 +1,16 @@
 import { Request, Response } from 'express';
 import { MasterRepository } from '../repositories/masterRepository';
+import { LocationService } from '../services/locationService';
 
 export class MastersController {
+  static async getLocations(req: Request, res: Response) {
+    try {
+      const locations = LocationService.listLocations(false);
+      return res.json({ locations });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
   static async getDepartments(req: Request, res: Response) {
     try {
       const departments = await MasterRepository.getDepartments();

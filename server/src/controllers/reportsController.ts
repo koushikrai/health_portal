@@ -369,9 +369,9 @@ export class ReportsController {
           }
 
           if (!request) {
-            const reqCount = await RequestRepository.count();
+            const nextReqId = await RequestRepository.getNextRequestId();
             request = await RequestRepository.create({
-              id: `MR-2026-${String(reqCount + 100).padStart(4, '0')}`,
+              id: nextReqId,
               employeeId: employee.id,
               testId: targetTestId,
               vendorId: clinicVendorId,
@@ -380,8 +380,8 @@ export class ReportsController {
           }
         }
 
-        const repCount = await ReportRepository.count();
-        const repId = `REP-${String(repCount + 100).padStart(4, '0')}`;
+        const effectiveTestId = request.testId || targetTestId;
+        const repId = `REP-${Date.now().toString().slice(-6)}${String(matched.length + 1).padStart(2, '0')}`;
         const relativeUrl = `/uploads/reports/${file.filename}`;
 
         // Upsert MedicalReport via Data Tier
@@ -392,7 +392,7 @@ export class ReportsController {
             requestId: request.id,
             employeeId: employee.id,
             vendorId: clinicVendorId,
-            testId: targetTestId,
+            testId: effectiveTestId,
             testDate: issueDate,
             validUntil,
             fileUrl: relativeUrl,
@@ -401,7 +401,7 @@ export class ReportsController {
           },
           {
             vendorId: clinicVendorId,
-            testId: targetTestId,
+            testId: effectiveTestId,
             testDate: issueDate,
             validUntil,
             fileUrl: relativeUrl,
