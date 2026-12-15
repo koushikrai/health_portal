@@ -11,7 +11,7 @@ if (isProduction && (!JWT_SECRET || JWT_SECRET.length < 32)) {
 }
 
 const rawCorsOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   : null;
 
 if (isProduction && (!rawCorsOrigins || rawCorsOrigins.length === 0)) {
