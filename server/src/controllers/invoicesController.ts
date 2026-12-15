@@ -5,6 +5,7 @@ import { AuditService } from '../services/auditService';
 import { InvoiceRepository } from '../repositories/invoiceRepository';
 import { RequestRepository } from '../repositories/requestRepository';
 import { MasterRepository } from '../repositories/masterRepository';
+import { safeErrorMessage } from '../config';
 
 export class InvoicesController {
   static async list(req: Request, res: Response) {
@@ -21,7 +22,7 @@ export class InvoicesController {
 
       return res.json({ invoices });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -101,7 +102,7 @@ export class InvoicesController {
 
       return res.status(201).json({ invoice });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -111,7 +112,7 @@ export class InvoicesController {
       const auditResult = await InvoiceService.auditInvoice(id);
       return res.json(auditResult);
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -140,7 +141,7 @@ export class InvoicesController {
 
       return res.json({ invoice });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -168,7 +169,7 @@ export class InvoicesController {
 
       return res.json({ invoice });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

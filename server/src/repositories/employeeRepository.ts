@@ -25,6 +25,7 @@ export class EmployeeRepository {
 
   static async search(query: string, limit: number = 50, offset: number = 0) {
     const trimmed = (query || '').trim();
+    const safeLimit = Math.min(Math.max(limit || 50, 1), 100);
     return prisma.employee.findMany({
       where: trimmed ? {
         OR: [
@@ -35,8 +36,19 @@ export class EmployeeRepository {
           { position: { contains: trimmed, mode: 'insensitive' } }
         ]
       } : undefined,
-      take: limit,
-      skip: offset,
+      select: {
+        id: true,
+        employeeNo: true,
+        name: true,
+        iqamaId: true,
+        department: true,
+        division: true,
+        position: true,
+        nationality: true,
+        status: true
+      },
+      take: safeLimit,
+      skip: Math.max(offset || 0, 0),
       orderBy: { employeeNo: 'asc' }
     });
   }

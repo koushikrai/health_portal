@@ -8,6 +8,7 @@ const requestRepository_1 = require("../repositories/requestRepository");
 const employeeRepository_1 = require("../repositories/employeeRepository");
 const vendorRepository_1 = require("../repositories/vendorRepository");
 const masterRepository_1 = require("../repositories/masterRepository");
+const config_1 = require("../config");
 class RequestsController {
     static async list(req, res) {
         try {
@@ -25,7 +26,7 @@ class RequestsController {
             return res.json({ requests });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async create(req, res) {
@@ -108,7 +109,7 @@ class RequestsController {
             return res.status(201).json({ request: createdRequest });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async bulkCreate(req, res) {
@@ -195,7 +196,7 @@ class RequestsController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async listBatches(req, res) {
@@ -342,7 +343,7 @@ class RequestsController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async scheduleAppointment(req, res) {
@@ -382,7 +383,7 @@ class RequestsController {
             return res.json({ request });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async cancel(req, res) {
@@ -407,7 +408,7 @@ class RequestsController {
             return res.json({ request });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async reject(req, res) {
@@ -436,7 +437,7 @@ class RequestsController {
             return res.json({ request });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async update(req, res) {
@@ -446,9 +447,14 @@ class RequestsController {
             const existing = await requestRepository_1.RequestRepository.findById(id);
             if (!existing)
                 return res.status(404).json({ error: 'Request not found' });
-            // Guardrail: clinic role cannot update request of another clinic
-            if (req.user?.role === 'CLINIC' && existing.vendorId !== req.user.vendorId) {
-                return res.status(403).json({ error: 'Forbidden: Cannot update requests for another clinic' });
+            // Guardrail: clinic role cannot update request of another clinic or reassign vendorId/department
+            if (req.user?.role === 'CLINIC') {
+                if (existing.vendorId !== req.user.vendorId) {
+                    return res.status(403).json({ error: 'Forbidden: Cannot update requests for another clinic' });
+                }
+                if (vendorId !== undefined || department !== undefined) {
+                    return res.status(403).json({ error: 'Forbidden: Clinic users cannot reassign clinic or department' });
+                }
             }
             const updateData = {};
             if (note !== undefined)
@@ -483,7 +489,7 @@ class RequestsController {
             return res.json({ request });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
 }

@@ -13,8 +13,11 @@ class UserRepository {
         });
     }
     static async findByUsername(username) {
-        return prisma_1.default.user.findUnique({
-            where: { username: username.toLowerCase() },
+        const normalized = username.trim().toLowerCase();
+        return prisma_1.default.user.findFirst({
+            where: {
+                username: { equals: normalized, mode: 'insensitive' }
+            },
             include: { vendor: true }
         });
     }

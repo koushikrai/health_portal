@@ -3,18 +3,19 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
 import { AuditService } from '../services/auditService';
-import { config } from '../config';
+import { config, safeErrorMessage } from '../config';
 import { UserRepository } from '../repositories/userRepository';
 
 export class AuthController {
   static async login(req: Request, res: Response) {
     try {
-      const { username, password } = req.body;
-      if (!username || !password) {
-        return res.status(400).json({ error: 'Username and password required' });
+      const { email, username, password } = req.body;
+      const loginIdentifier = String(email || username || '').trim().toLowerCase();
+      if (!loginIdentifier || !password) {
+        return res.status(400).json({ error: 'Email address and password required' });
       }
 
-      const user = await UserRepository.findByUsername(username);
+      const user = await UserRepository.findByUsername(loginIdentifier);
 
       if (!user || !user.isActive) {
         return res.status(401).json({ error: 'Invalid credentials or inactive account' });
@@ -33,7 +34,7 @@ export class AuthController {
         vendorId: user.vendorId
       };
 
-      const token = jwt.sign(payload, config.jwtSecret, { expiresIn: '7d' });
+      const token = jwt.sign(payload, config.jwtSecret, { expiresIn: '12h' });
 
       await AuditService.log({
         userId: user.id,
@@ -53,7 +54,7 @@ export class AuthController {
         }
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -81,7 +82,7 @@ export class AuthController {
         }
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -97,8 +98,8 @@ export class AuthController {
       if (targetRole === 'ADMIN') {
         const adminUser = await UserRepository.findById(adminId);
 
-        if (!adminUser) {
-          return res.status(404).json({ error: 'Admin account not found' });
+        if (!adminUser || !adminUser.isActive || adminUser.role !== Role.ADMIN) {
+          return res.status(403).json({ error: 'Forbidden: Active administrator account required' });
         }
 
         const payload = {
@@ -108,7 +109,7 @@ export class AuthController {
           role: adminUser.role,
           vendorId: adminUser.vendorId
         };
-        const token = jwt.sign(payload, config.jwtSecret, { expiresIn: '7d' });
+        const token = jwt.sign(payload, config.jwtSecret, { expiresIn: '12h' });
 
         return res.json({
           token,
@@ -155,7 +156,89 @@ export class AuthController {
         }
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async changePassword(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      const { currentPassword, newPassword } = req.body;
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({ error: 'Current password and new password are required' });
+      }
+      if (String(newPassword).length < 8) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters' });
+      }
+
+      const user = await UserRepository.findById(req.user.id);
+      if (!user || !user.isActive) {
+        return res.status(404).json({ error: 'User account not found or inactive' });
+      }
+
+      const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!isMatch) {
+        return res.status(400).json({ error: 'Current password is incorrect' });
+      }
+
+      const passwordHash = await bcrypt.hash(String(newPassword), 10);
+      await UserRepository.update(user.id, { passwordHash });
+
+      await AuditService.log({
+        userId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'CHANGE_PASSWORD',
+        entityType: 'User',
+        entityId: user.id,
+        details: `User ${user.username} updated their own password`
+      });
+
+      return res.json({ success: true, message: 'Password updated successfully' });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async resetPassword(req: Request, res: Response) {
+    try {
+      const { email, username, currentPassword, newPassword } = req.body;
+      const loginIdentifier = String(email || username || '').trim().toLowerCase();
+      if (!loginIdentifier || !currentPassword || !newPassword) {
+        return res.status(400).json({ error: 'Email address, current password, and new password are required' });
+      }
+      if (String(newPassword).length < 8) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters' });
+      }
+
+      const user = await UserRepository.findByUsername(loginIdentifier);
+      if (!user || !user.isActive) {
+        return res.status(401).json({ error: 'Invalid email address or current password' });
+      }
+
+      const isMatch = await bcrypt.compare(String(currentPassword), user.passwordHash);
+      if (!isMatch) {
+        return res.status(401).json({ error: 'Invalid email address or current password' });
+      }
+
+      const passwordHash = await bcrypt.hash(String(newPassword), 10);
+      await UserRepository.update(user.id, { passwordHash });
+
+      await AuditService.log({
+        userId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'RESET_PASSWORD',
+        entityType: 'User',
+        entityId: user.id,
+        details: `User ${user.username} reset their password from the login screen`
+      });
+
+      return res.json({ success: true, message: 'Password reset successfully. You can now sign in with your new password.' });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

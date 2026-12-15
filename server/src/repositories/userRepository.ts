@@ -10,8 +10,11 @@ export class UserRepository {
   }
 
   static async findByUsername(username: string) {
-    return prisma.user.findUnique({
-      where: { username: username.toLowerCase() },
+    const normalized = username.trim().toLowerCase();
+    return prisma.user.findFirst({
+      where: {
+        username: { equals: normalized, mode: 'insensitive' }
+      },
       include: { vendor: true }
     });
   }

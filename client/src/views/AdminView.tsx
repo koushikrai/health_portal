@@ -3,6 +3,8 @@ import { api } from '../api/client';
 import { SearchableSelect } from '../components/common/SearchableSelect';
 import { AdminEmployeeMasterPanel } from '../components/admin/AdminEmployeeMasterPanel';
 import { AdminLocationsPanel } from '../components/admin/AdminLocationsPanel';
+import { AdminBulkImportModal } from '../components/admin/AdminBulkImportModal';
+import { AdminRbacMatrixPanel } from '../components/admin/AdminRbacMatrixPanel';
 
 interface AdminViewProps {
   userRole: string;
@@ -37,7 +39,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
   const [formUsername, setFormUsername] = useState('');
   const [formName, setFormName] = useState('');
   const [formRole, setFormRole] = useState('HR');
-  const [formPassword, setFormPassword] = useState('Exp@2026');
+  const [formPassword, setFormPassword] = useState('');
   const [formVendorId, setFormVendorId] = useState('');
   const [formIsActive, setFormIsActive] = useState(true);
   const [userModalError, setUserModalError] = useState('');
@@ -84,6 +86,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
   // Status message
   const [actionSuccess, setActionSuccess] = useState('');
   const [fetchError, setFetchError] = useState('');
+  const [bulkImportMode, setBulkImportMode] = useState<'users' | 'clinics' | null>(null);
 
   useEffect(() => {
     loadAllAdminData();
@@ -555,13 +558,23 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
               ))}
             </div>
 
-            <button
-              onClick={handleOpenCreateUser}
-              className="bg-secondary hover:bg-orange-600 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-            >
-              <span className="material-symbols-outlined text-[18px]">person_add</span>
-              <span>Add New User</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBulkImportMode('users')}
+                className="border border-primary/20 bg-primary/5 hover:bg-primary/10 text-primary font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[17px]">upload_file</span>
+                <span>Bulk Excel / CSV</span>
+              </button>
+              <button
+                onClick={handleOpenCreateUser}
+                className="bg-secondary hover:bg-orange-600 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">person_add</span>
+                <span>Add New User</span>
+              </button>
+            </div>
           </div>
 
           {/* Users Table */}
@@ -992,13 +1005,23 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
               <h3 className="font-display font-bold text-sm text-slate-900">Accredited Healthcare Providers</h3>
               <p className="text-xs text-slate-500">Manage partner clinics, SAP Vendor Numbers, ZATCA VAT IDs, and contract rate cards.</p>
             </div>
-            <button
-              onClick={handleOpenCreateClinic}
-              className="bg-secondary hover:bg-orange-600 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[18px]">add_business</span>
-              <span>Onboard New Clinic</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBulkImportMode('clinics')}
+                className="border border-primary/20 bg-primary/5 hover:bg-primary/10 text-primary font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[17px]">upload_file</span>
+                <span>Bulk Excel / CSV</span>
+              </button>
+              <button
+                onClick={handleOpenCreateClinic}
+                className="bg-secondary hover:bg-orange-600 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">add_business</span>
+                <span>Onboard New Clinic</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-6">
@@ -1110,66 +1133,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
       )}
 
       {/* ========================================================= */}
-      {/* TAB 3: ROLE SECURITY MATRIX & ACCESS GOVERNANCE          */}
+      {/* TAB 3: ROLE SECURITY MATRIX & ACCESS GOVERNANCE (DYNAMIC) */}
       {/* ========================================================= */}
-      {activeTab === 'matrix' && (
-        <div className="space-y-4">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <h3 className="font-display font-bold text-sm text-slate-900 mb-1">
-              Enterprise Role-Based Access Control (RBAC) Matrix
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Overview of module clearance privileges, operational restrictions, and security boundaries across the portal.
-            </p>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="bg-slate-900 text-white text-[11px] uppercase font-bold">
-                    <th className="py-3 px-4">Workspace Module</th>
-                    <th className="py-3 px-4 text-center">HR Coordinator</th>
-                    <th className="py-3 px-4 text-center">HSE Requester</th>
-                    <th className="py-3 px-4 text-center">Central Medical</th>
-                    <th className="py-3 px-4 text-center">Clinic Desk</th>
-                    <th className="py-3 px-4 text-center">Finance Controller</th>
-                    <th className="py-3 px-4 text-center">System Admin</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {[
-                    { module: 'Executive KPI Dashboard', hr: true, req: true, central: true, clinic: false, fin: true, admin: true },
-                    { module: 'Clearance Intake (Single & Bulk)', hr: true, req: true, central: true, clinic: false, fin: false, admin: true },
-                    { module: 'Requests Queue & Triage', hr: true, req: true, central: true, clinic: false, fin: false, admin: true },
-                    { module: 'Report & Certificate Library', hr: true, req: true, central: true, clinic: true, fin: true, admin: true },
-                    { module: 'Clinic Examination & Outcomes', hr: false, req: false, central: false, clinic: true, fin: false, admin: true },
-                    { module: 'Invoice Clearance & 3-Way Match', hr: false, req: false, central: false, clinic: false, fin: true, admin: true },
-                    { module: 'Clinics & Contract Rate Cards', hr: true, req: true, central: true, clinic: true, fin: true, admin: true },
-                    { module: 'Regulatory System Audit Trail', hr: true, req: false, central: true, clinic: false, fin: true, admin: true },
-                    { module: 'Administration & User IAM Console', hr: false, req: false, central: false, clinic: false, fin: false, admin: true }
-                  ].map((row, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">{row.module}</td>
-                      {[row.hr, row.req, row.central, row.clinic, row.fin, row.admin].map((allowed, i) => (
-                        <td key={i} className="py-3.5 px-4 text-center">
-                          {allowed ? (
-                            <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200">
-                              <span className="material-symbols-outlined text-[16px]">check</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-slate-100 text-slate-400">
-                              <span className="material-symbols-outlined text-[14px]">remove</span>
-                            </span>
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+      {activeTab === 'matrix' && <AdminRbacMatrixPanel />}
 
       {/* ========================================================= */}
       {/* MODAL: CREATE / EDIT USER                                 */}
@@ -1620,6 +1586,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
           </div>
         </div>
       )}
+      {/* Bulk Excel / CSV Import Modal (Users IAM or Clinics & Contracts) */}
+      <AdminBulkImportModal
+        mode={bulkImportMode || 'users'}
+        isOpen={bulkImportMode !== null}
+        onClose={() => setBulkImportMode(null)}
+        onSuccess={(msg) => {
+          showNotification(msg);
+          loadAllAdminData();
+        }}
+      />
     </div>
   );
 };

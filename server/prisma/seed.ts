@@ -175,16 +175,16 @@ async function main() {
   const adminHash = await bcrypt.hash(defaultAdminPw, 10);
 
   const usersData = [
-    { username: 'hr', name: 'Marcus Sterling', role: Role.HR, passwordHash: pwHash },
-    { username: 'requester', name: 'HSE Coordinator', role: Role.REQUESTER, passwordHash: pwHash },
-    { username: 'central', name: 'Central Medical Team', role: Role.CENTRAL, passwordHash: pwHash },
-    { username: 'finance', name: 'Finance Controller', role: Role.FINANCE, passwordHash: pwHash },
-    { username: 'admin', name: 'System Administrator', role: Role.ADMIN, passwordHash: adminHash },
-    { username: 'badr', name: 'Badr Al Khaleej Admin', role: Role.CLINIC, vendorId: 'V1', passwordHash: pwHash },
-    { username: 'gulfasian', name: 'Gulf Asian Clinic Desk', role: Role.CLINIC, vendorId: 'V2', passwordHash: pwHash },
-    { username: 'jubail', name: 'JMC Coordinator', role: Role.CLINIC, vendorId: 'V3', passwordHash: pwHash },
-    { username: 'arrazi', name: 'Arrazi Reception', role: Role.CLINIC, vendorId: 'V4', passwordHash: pwHash },
-    { username: 'dina', name: 'Dina Health Clinic', role: Role.CLINIC, vendorId: 'V5', passwordHash: pwHash }
+    { username: 'hr@expertise.com.sa', name: 'Marcus Sterling', role: Role.HR, passwordHash: pwHash },
+    { username: 'requester@expertise.com.sa', name: 'HSE Coordinator', role: Role.REQUESTER, passwordHash: pwHash },
+    { username: 'central@expertise.com.sa', name: 'Central Medical Team', role: Role.CENTRAL, passwordHash: pwHash },
+    { username: 'finance@expertise.com.sa', name: 'Finance Controller', role: Role.FINANCE, passwordHash: pwHash },
+    { username: 'admin@expertise.com.sa', name: 'System Administrator', role: Role.ADMIN, passwordHash: adminHash },
+    { username: 'badr@expertise.com.sa', name: 'Badr Al Khaleej Admin', role: Role.CLINIC, vendorId: 'V1', passwordHash: pwHash },
+    { username: 'gulfasian@expertise.com.sa', name: 'Gulf Asian Clinic Desk', role: Role.CLINIC, vendorId: 'V2', passwordHash: pwHash },
+    { username: 'jubail@expertise.com.sa', name: 'JMC Coordinator', role: Role.CLINIC, vendorId: 'V3', passwordHash: pwHash },
+    { username: 'arrazi@expertise.com.sa', name: 'Arrazi Reception', role: Role.CLINIC, vendorId: 'V4', passwordHash: pwHash },
+    { username: 'dina@expertise.com.sa', name: 'Dina Health Clinic', role: Role.CLINIC, vendorId: 'V5', passwordHash: pwHash }
   ];
 
   for (const u of usersData) {

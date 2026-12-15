@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
+import { SearchableSelect } from '../common/SearchableSelect';
 
 export interface EmployeeMasterRecord {
   id: string;
@@ -100,6 +101,107 @@ export const AdminEmployeeMasterPanel: React.FC<AdminEmployeeMasterPanelProps> =
   const [bulkError, setBulkError] = useState('');
   const [importingBulk, setImportingBulk] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Admin Update / Reset Password Modal (Existing Portal User OR Create Portal Login for Employee)
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [portalUsers, setPortalUsers] = useState<any[]>([]);
+  const [pwdMode, setPwdMode] = useState<'existing' | 'create'>('existing');
+  const [pwdTargetEmployee, setPwdTargetEmployee] = useState<EmployeeMasterRecord | null>(null);
+  const [selectedPortalUserId, setSelectedPortalUserId] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'HR' | 'REQUESTER' | 'CENTRAL' | 'CLINIC' | 'FINANCE' | 'ADMIN'>('HR');
+  const [newUserUsername, setNewUserUsername] = useState('');
+  const [pwdValue, setPwdValue] = useState('');
+  const [pwdConfirm, setPwdConfirm] = useState('');
+  const [showPwdText, setShowPwdText] = useState(false);
+  const [pwdError, setPwdError] = useState('');
+  const [savingPwd, setSavingPwd] = useState(false);
+
+  const openPasswordModal = async (emp?: EmployeeMasterRecord) => {
+    setPwdError('');
+    setPwdValue('');
+    setPwdConfirm('');
+    setShowPwdText(false);
+    setPwdTargetEmployee(emp || null);
+    setShowPasswordModal(true);
+
+    try {
+      const res = await api.admin.getUsers();
+      const list = res.data?.users || [];
+      setPortalUsers(list);
+
+      if (emp) {
+        const matched = list.find(
+          (u: any) =>
+            u.username?.toLowerCase() === emp.employeeNo.toLowerCase() ||
+            u.name?.toLowerCase() === emp.name.toLowerCase()
+        );
+        if (matched) {
+          setPwdMode('existing');
+          setSelectedPortalUserId(matched.id);
+        } else {
+          setPwdMode('create');
+          const slug = emp.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '') || emp.employeeNo;
+          setNewUserUsername(`${slug}@expertise.com.sa`);
+          setNewUserRole('HR');
+          setSelectedPortalUserId(list[0]?.id || '');
+        }
+      } else {
+        setPwdMode('existing');
+        setSelectedPortalUserId(list[0]?.id || '');
+      }
+    } catch (e: any) {
+      setPwdError(e.response?.data?.error || 'Failed to load portal user accounts.');
+    }
+  };
+
+  const handleSaveAdminPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdError('');
+
+    if (pwdValue.length < 8) {
+      setPwdError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (pwdValue !== pwdConfirm) {
+      setPwdError('New password and confirmation do not match.');
+      return;
+    }
+
+    setSavingPwd(true);
+    try {
+      if (pwdMode === 'existing') {
+        if (!selectedPortalUserId) {
+          setPwdError('Please select a portal user account.');
+          setSavingPwd(false);
+          return;
+        }
+        const res = await api.admin.resetUserPassword(selectedPortalUserId, pwdValue);
+        flashSuccess(res.data?.message || 'User password updated successfully.');
+      } else {
+        if (!newUserUsername.trim()) {
+          setPwdError('Username is required to create a portal login.');
+          setSavingPwd(false);
+          return;
+        }
+        const res = await api.admin.createUser({
+          username: newUserUsername.trim(),
+          name: pwdTargetEmployee?.name || newUserUsername.trim(),
+          role: newUserRole,
+          password: pwdValue,
+          isActive: true
+        });
+        flashSuccess(
+          res.data?.message ||
+            `Portal login created for ${pwdTargetEmployee?.name || newUserUsername.trim()} (${newUserUsername.trim()}).`
+        );
+      }
+      setShowPasswordModal(false);
+    } catch (e: any) {
+      setPwdError(e.response?.data?.error || 'Failed to update password.');
+    } finally {
+      setSavingPwd(false);
+    }
+  };
 
   const loadEmployees = async (targetPage = page) => {
     setLoading(true);
@@ -385,6 +487,14 @@ export const AdminEmployeeMasterPanel: React.FC<AdminEmployeeMasterPanelProps> =
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
+            type="button"
+            onClick={() => openPasswordModal()}
+            className="px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[17px]">lock_reset</span>
+            Update User Password
+          </button>
+          <button
             onClick={handleExportExcel}
             className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
@@ -633,6 +743,14 @@ export const AdminEmployeeMasterPanel: React.FC<AdminEmployeeMasterPanelProps> =
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
+                        <button
+                          onClick={() => openPasswordModal(emp)}
+                          className="px-2 py-1 rounded-lg border border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-0.5"
+                          title="Set or update portal password for this employee"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">key</span>
+                          Password
+                        </button>
                         <button
                           onClick={() => openEditModal(emp)}
                           className="px-2 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
@@ -927,6 +1045,174 @@ export const AdminEmployeeMasterPanel: React.FC<AdminEmployeeMasterPanelProps> =
                   className="px-5 py-2 rounded-xl bg-secondary hover:bg-secondary-hover text-white text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-60"
                 >
                   {savingForm ? 'Saving...' : editingEmployee ? 'Save Changes' : 'Add Employee'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Update / Reset Password Modal */}
+      {showPasswordModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-visible">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 rounded-t-2xl">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-secondary text-[22px]">lock_reset</span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {pwdTargetEmployee
+                      ? `Update Password — ${pwdTargetEmployee.name}`
+                      : 'Admin: Update Portal User Password'}
+                  </h3>
+                  {pwdTargetEmployee && (
+                    <p className="text-[11px] text-slate-500">SAP ID: {pwdTargetEmployee.employeeNo}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAdminPassword} className="p-6 space-y-4">
+              {pwdError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                  {pwdError}
+                </div>
+              )}
+
+              {pwdTargetEmployee && (
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setPwdMode('existing')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      pwdMode === 'existing' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Existing Portal User
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPwdMode('create');
+                      if (!newUserUsername) setNewUserUsername(pwdTargetEmployee.employeeNo);
+                    }}
+                    className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      pwdMode === 'create' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Create Login for Employee
+                  </button>
+                </div>
+              )}
+
+              {pwdMode === 'existing' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Select Portal User Account *
+                  </label>
+                  <SearchableSelect
+                    value={selectedPortalUserId}
+                    onChange={setSelectedPortalUserId}
+                    placeholder="Select portal user..."
+                    searchPlaceholder="Search username, name, role..."
+                    options={portalUsers.map((u: any) => ({
+                      value: u.id,
+                      label: `${u.name} (${u.username})`,
+                      subLabel: `Role: ${u.role}${u.isActive ? '' : ' • Inactive'}`
+                    }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Portal Email *</label>
+                    <input
+                      type="email"
+                      value={newUserUsername}
+                      onChange={(e) => setNewUserUsername(e.target.value)}
+                      placeholder="e.g. name@expertise.com.sa"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-secondary"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Assign Role *</label>
+                    <select
+                      value={newUserRole}
+                      onChange={(e) => setNewUserRole(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold focus:outline-none focus:border-secondary"
+                    >
+                      <option value="HR">HR Coordinator</option>
+                      <option value="REQUESTER">HSE Coordinator</option>
+                      <option value="CENTRAL">Central Medical Team</option>
+                      <option value="CLINIC">Clinic Desk</option>
+                      <option value="FINANCE">Finance Controller</option>
+                      <option value="ADMIN">Administrator</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">New Password *</label>
+                <input
+                  type={showPwdText ? 'text' : 'password'}
+                  value={pwdValue}
+                  onChange={(e) => setPwdValue(e.target.value)}
+                  placeholder="Minimum 8 characters"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-secondary"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password *</label>
+                <input
+                  type={showPwdText ? 'text' : 'password'}
+                  value={pwdConfirm}
+                  onChange={(e) => setPwdConfirm(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-secondary"
+                  required
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showPwdText}
+                  onChange={(e) => setShowPwdText(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Show password</span>
+              </label>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPwd}
+                  className="px-5 py-2 rounded-xl bg-secondary hover:bg-secondary-hover text-white text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-60"
+                >
+                  {savingPwd
+                    ? 'Saving...'
+                    : pwdMode === 'existing'
+                      ? 'Update Password'
+                      : 'Create Login & Set Password'}
                 </button>
               </div>
             </form>

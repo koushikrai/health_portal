@@ -9,6 +9,7 @@ const client_1 = require("@prisma/client");
 const auditService_1 = require("../services/auditService");
 const settingsService_1 = require("../services/settingsService");
 const locationService_1 = require("../services/locationService");
+const rbacService_1 = require("../services/rbacService");
 const userRepository_1 = require("../repositories/userRepository");
 const employeeRepository_1 = require("../repositories/employeeRepository");
 const vendorRepository_1 = require("../repositories/vendorRepository");
@@ -17,6 +18,7 @@ const reportRepository_1 = require("../repositories/reportRepository");
 const invoiceRepository_1 = require("../repositories/invoiceRepository");
 const slotRepository_1 = require("../repositories/slotRepository");
 const masterRepository_1 = require("../repositories/masterRepository");
+const config_1 = require("../config");
 class AdminController {
     // ==========================================
     // 1. Users Management
@@ -41,7 +43,7 @@ class AdminController {
             return res.json({ users: sanitized });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async createUser(req, res) {
@@ -91,7 +93,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async updateUser(req, res) {
@@ -138,7 +140,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async deleteUser(req, res) {
@@ -180,7 +182,245 @@ class AdminController {
             return res.json({ message: `User '${user.username}' permanently deleted` });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async resetUserPassword(req, res) {
+        try {
+            const { id } = req.params;
+            const { newPassword } = req.body;
+            if (!newPassword || String(newPassword).length < 8) {
+                return res.status(400).json({ error: 'New password must be at least 8 characters' });
+            }
+            const user = await userRepository_1.UserRepository.findById(id);
+            if (!user) {
+                return res.status(404).json({ error: 'User account not found' });
+            }
+            const passwordHash = await bcryptjs_1.default.hash(String(newPassword), 10);
+            await userRepository_1.UserRepository.update(user.id, { passwordHash });
+            await auditService_1.AuditService.log({
+                userId: req.user?.id,
+                actorName: req.user?.name || 'Administrator',
+                role: client_1.Role.ADMIN,
+                action: 'ADMIN_RESET_PASSWORD',
+                entityType: 'User',
+                entityId: user.id,
+                details: `Administrator reset password for user '${user.username}' (${user.name}, role: ${user.role})`
+            });
+            return res.json({
+                success: true,
+                message: `Password updated for ${user.name} (${user.username})`
+            });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async bulkImportUsers(req, res) {
+        try {
+            const { users } = req.body;
+            if (!Array.isArray(users) || users.length === 0) {
+                return res.status(400).json({ error: 'An array of users is required' });
+            }
+            const validRoles = new Set(['ADMIN', 'HR', 'REQUESTER', 'CENTRAL', 'CLINIC', 'FINANCE']);
+            const allClinics = await masterRepository_1.MasterRepository.getClinicsWithContractsAndLatestSlot();
+            const clinicByCode = new Map();
+            for (const c of allClinics) {
+                if (c.code)
+                    clinicByCode.set(c.code.toUpperCase(), c.id);
+                clinicByCode.set(c.id.toUpperCase(), c.id);
+            }
+            let createdCount = 0;
+            let updatedCount = 0;
+            const skipped = [];
+            for (let i = 0; i < users.length; i++) {
+                const row = users[i] || {};
+                const email = String(row.email || row.username || '').trim().toLowerCase();
+                const name = String(row.name || '').trim();
+                const roleRaw = String(row.role || 'HR').trim().toUpperCase();
+                const password = String(row.password || '').trim();
+                if (!email || !email.includes('@')) {
+                    skipped.push({ row: i + 1, email, reason: 'Valid Email address is required' });
+                    continue;
+                }
+                if (!name) {
+                    skipped.push({ row: i + 1, email, reason: 'Full Name is required' });
+                    continue;
+                }
+                if (!validRoles.has(roleRaw)) {
+                    skipped.push({ row: i + 1, email, reason: `Invalid role '${roleRaw}' (allowed: ADMIN, HR, REQUESTER, CENTRAL, CLINIC, FINANCE)` });
+                    continue;
+                }
+                const resolvedVendorId = roleRaw === 'CLINIC'
+                    ? (row.vendorId || (row.clinicCode ? clinicByCode.get(String(row.clinicCode).trim().toUpperCase()) : null) || null)
+                    : null;
+                const isActive = row.isActive !== undefined
+                    ? Boolean(row.isActive)
+                    : String(row.status || 'Active').toLowerCase() !== 'inactive';
+                try {
+                    const existing = await userRepository_1.UserRepository.findByUsername(email);
+                    if (existing) {
+                        const updateData = {
+                            name,
+                            role: roleRaw,
+                            vendorId: resolvedVendorId,
+                            isActive
+                        };
+                        if (password && password.length >= 8) {
+                            updateData.passwordHash = await bcryptjs_1.default.hash(password, 10);
+                        }
+                        await userRepository_1.UserRepository.update(existing.id, updateData);
+                        updatedCount++;
+                    }
+                    else {
+                        if (!password || password.length < 8) {
+                            skipped.push({ row: i + 1, email, reason: 'Password (min 8 chars) is required for new users' });
+                            continue;
+                        }
+                        const passwordHash = await bcryptjs_1.default.hash(password, 10);
+                        await userRepository_1.UserRepository.create({
+                            username: email,
+                            name,
+                            role: roleRaw,
+                            passwordHash,
+                            vendorId: resolvedVendorId,
+                            isActive
+                        });
+                        createdCount++;
+                    }
+                }
+                catch (err) {
+                    skipped.push({ row: i + 1, email, reason: err.message || 'Database error' });
+                }
+            }
+            await auditService_1.AuditService.log({
+                userId: req.user?.id,
+                actorName: req.user?.name || 'Administrator',
+                role: client_1.Role.ADMIN,
+                action: 'BULK_IMPORT_USERS',
+                entityType: 'User',
+                entityId: 'BULK',
+                details: `Bulk user import: ${createdCount} created, ${updatedCount} updated, ${skipped.length} skipped`
+            });
+            return res.status(201).json({
+                success: true,
+                createdCount,
+                updatedCount,
+                skippedCount: skipped.length,
+                skipped,
+                message: `Imported ${createdCount} new and updated ${updatedCount} existing portal users${skipped.length ? ` (${skipped.length} skipped)` : ''}`
+            });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async bulkImportClinics(req, res) {
+        try {
+            const { clinics } = req.body;
+            if (!Array.isArray(clinics) || clinics.length === 0) {
+                return res.status(400).json({ error: 'An array of clinics is required' });
+            }
+            const existingClinics = await masterRepository_1.MasterRepository.getClinicsWithContractsAndLatestSlot();
+            const byCode = new Map();
+            for (const c of existingClinics) {
+                if (c.code)
+                    byCode.set(c.code.toUpperCase(), c);
+            }
+            let createdCount = 0;
+            let updatedCount = 0;
+            let contractsCreated = 0;
+            const skipped = [];
+            for (let i = 0; i < clinics.length; i++) {
+                const row = clinics[i] || {};
+                const code = String(row.code || '').trim().toUpperCase();
+                const name = String(row.name || '').trim();
+                if (!code || code.length < 2) {
+                    skipped.push({ row: i + 1, code, reason: 'Clinic Code (min 2 chars) is required' });
+                    continue;
+                }
+                if (!name || name.length < 2) {
+                    skipped.push({ row: i + 1, code, reason: 'Clinic Name is required' });
+                    continue;
+                }
+                const saudizationNum = row.saudization !== undefined && row.saudization !== '' ? Number(row.saudization) : 40;
+                const paymentTermsNum = row.paymentTerms !== undefined && row.paymentTerms !== '' ? Number(row.paymentTerms) : 30;
+                const contractNo = row.contractNo ? String(row.contractNo).trim() : '';
+                try {
+                    let vendorRecord = byCode.get(code);
+                    if (vendorRecord) {
+                        vendorRecord = await vendorRepository_1.VendorRepository.update(vendorRecord.id, {
+                            name,
+                            sapVendorNo: row.sapVendorNo ? String(row.sapVendorNo).trim() : vendorRecord.sapVendorNo,
+                            crNumber: row.crNumber ? String(row.crNumber).trim() : vendorRecord.crNumber,
+                            vatNumber: row.vatNumber ? String(row.vatNumber).trim() : vendorRecord.vatNumber,
+                            tier: row.tier ? String(row.tier).trim() : vendorRecord.tier,
+                            saudization: Number.isNaN(saudizationNum) ? vendorRecord.saudization : saudizationNum,
+                            notes: row.notes ? String(row.notes).trim() : vendorRecord.notes
+                        });
+                        updatedCount++;
+                    }
+                    else {
+                        const vendorId = `V-${code.replace(/[^A-Z0-9]/g, '')}-${Date.now().toString().slice(-4)}`;
+                        vendorRecord = await vendorRepository_1.VendorRepository.create({
+                            id: vendorId,
+                            code,
+                            name,
+                            sapVendorNo: row.sapVendorNo ? String(row.sapVendorNo).trim() : null,
+                            crNumber: row.crNumber ? String(row.crNumber).trim() : null,
+                            vatNumber: row.vatNumber ? String(row.vatNumber).trim() : null,
+                            tier: row.tier ? String(row.tier).trim() : 'Tier 1 Primary',
+                            saudization: Number.isNaN(saudizationNum) ? 40 : saudizationNum,
+                            status: 'Active',
+                            isActive: true,
+                            notes: row.notes ? String(row.notes).trim() : 'Bulk imported clinic'
+                        });
+                        byCode.set(code, { ...vendorRecord, contracts: [] });
+                        createdCount++;
+                    }
+                    if (contractNo) {
+                        const existingContracts = byCode.get(code)?.contracts || [];
+                        const hasContract = existingContracts.some((ct) => String(ct.contractNo || '').toLowerCase() === contractNo.toLowerCase());
+                        if (!hasContract) {
+                            await masterRepository_1.MasterRepository.createContract({
+                                vendorId: vendorRecord.id,
+                                contractNo,
+                                quoteNo: null,
+                                startDate: new Date(),
+                                endDate: new Date(new Date().setFullYear(new Date().getFullYear() + 1)),
+                                invoicingType: row.invoicingType ? String(row.invoicingType).trim() : 'Ariba portal',
+                                paymentTerms: Number.isNaN(paymentTermsNum) ? 30 : paymentTermsNum,
+                                notes: row.notes ? [String(row.notes).trim()] : []
+                            }, true);
+                            contractsCreated++;
+                        }
+                    }
+                }
+                catch (err) {
+                    skipped.push({ row: i + 1, code, reason: err.message || 'Database error' });
+                }
+            }
+            await auditService_1.AuditService.log({
+                userId: req.user?.id,
+                actorName: req.user?.name || 'Administrator',
+                role: client_1.Role.ADMIN,
+                action: 'BULK_IMPORT_CLINICS',
+                entityType: 'Vendor',
+                entityId: 'BULK',
+                details: `Bulk clinic import: ${createdCount} created, ${updatedCount} updated, ${contractsCreated} contracts added, ${skipped.length} skipped`
+            });
+            return res.status(201).json({
+                success: true,
+                createdCount,
+                updatedCount,
+                contractsCreated,
+                skippedCount: skipped.length,
+                skipped,
+                message: `Imported ${createdCount} new clinics, updated ${updatedCount}, added ${contractsCreated} contracts${skipped.length ? ` (${skipped.length} skipped)` : ''}`
+            });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     // ==========================================
@@ -273,7 +513,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async updateClinic(req, res) {
@@ -303,7 +543,7 @@ class AdminController {
             return res.json({ clinic });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async deleteClinic(req, res) {
@@ -326,7 +566,7 @@ class AdminController {
             return res.json({ success: true, message: `Successfully removed clinic ${clinic.name}` });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     // ==========================================
@@ -360,7 +600,7 @@ class AdminController {
             return res.status(201).json({ contract });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async addContractRate(req, res) {
@@ -382,7 +622,7 @@ class AdminController {
             return res.status(201).json({ contractRate });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async deleteContractRate(req, res) {
@@ -392,7 +632,7 @@ class AdminController {
             return res.json({ message: 'Rate card entry removed' });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     // ==========================================
@@ -430,7 +670,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     // ==========================================
@@ -480,7 +720,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async updateSettings(req, res) {
@@ -504,7 +744,7 @@ class AdminController {
             return res.json({ settings: updated });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async expireSlot(req, res) {
@@ -527,7 +767,7 @@ class AdminController {
             return res.json({ message: `Slot request '${id}' marked as EXPIRED (disappeared from queue)` });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async restoreSlot(req, res) {
@@ -557,7 +797,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     // ==========================================
@@ -569,7 +809,7 @@ class AdminController {
             return res.json({ locations });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async createLocation(req, res) {
@@ -656,7 +896,7 @@ class AdminController {
             return res.json(data);
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async createEmployee(req, res) {
@@ -704,7 +944,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async updateEmployee(req, res) {
@@ -753,7 +993,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async deleteEmployee(req, res) {
@@ -783,7 +1023,7 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async bulkImportEmployees(req, res) {
@@ -851,7 +1091,58 @@ class AdminController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    // ==========================================
+    // 8. Dynamic RBAC Role Security Matrix
+    // ==========================================
+    static async getRbacMatrix(req, res) {
+        try {
+            return res.json(rbacService_1.RbacService.getMatrix());
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async updateRbacMatrix(req, res) {
+        try {
+            const { matrix } = req.body;
+            if (!matrix || typeof matrix !== 'object') {
+                return res.status(400).json({ error: 'Valid matrix object is required' });
+            }
+            const updated = rbacService_1.RbacService.updateMatrix(matrix, req.user?.name || 'Administrator');
+            await auditService_1.AuditService.log({
+                userId: req.user?.id,
+                actorName: req.user?.name || 'Administrator',
+                role: client_1.Role.ADMIN,
+                action: 'UPDATE_RBAC_MATRIX',
+                entityType: 'SystemSetting',
+                entityId: 'RBAC_MATRIX',
+                details: 'Updated dynamic Role-Based Access Control (RBAC) module permissions matrix'
+            });
+            return res.json({ ...updated, message: 'Role Security Matrix updated and applied live' });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async resetRbacMatrix(req, res) {
+        try {
+            const reset = rbacService_1.RbacService.resetDefaults(req.user?.name || 'Administrator');
+            await auditService_1.AuditService.log({
+                userId: req.user?.id,
+                actorName: req.user?.name || 'Administrator',
+                role: client_1.Role.ADMIN,
+                action: 'RESET_RBAC_MATRIX',
+                entityType: 'SystemSetting',
+                entityId: 'RBAC_MATRIX',
+                details: 'Restored Role-Based Access Control (RBAC) matrix to default enterprise permissions'
+            });
+            return res.json({ ...reset, message: 'Role Security Matrix restored to defaults' });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
 }

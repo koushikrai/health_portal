@@ -13,11 +13,12 @@ const userRepository_1 = require("../repositories/userRepository");
 class AuthController {
     static async login(req, res) {
         try {
-            const { username, password } = req.body;
-            if (!username || !password) {
-                return res.status(400).json({ error: 'Username and password required' });
+            const { email, username, password } = req.body;
+            const loginIdentifier = String(email || username || '').trim().toLowerCase();
+            if (!loginIdentifier || !password) {
+                return res.status(400).json({ error: 'Email address and password required' });
             }
-            const user = await userRepository_1.UserRepository.findByUsername(username);
+            const user = await userRepository_1.UserRepository.findByUsername(loginIdentifier);
             if (!user || !user.isActive) {
                 return res.status(401).json({ error: 'Invalid credentials or inactive account' });
             }
@@ -32,7 +33,7 @@ class AuthController {
                 role: user.role,
                 vendorId: user.vendorId
             };
-            const token = jsonwebtoken_1.default.sign(payload, config_1.config.jwtSecret, { expiresIn: '7d' });
+            const token = jsonwebtoken_1.default.sign(payload, config_1.config.jwtSecret, { expiresIn: '12h' });
             await auditService_1.AuditService.log({
                 userId: user.id,
                 actorName: user.name,
@@ -51,7 +52,7 @@ class AuthController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async me(req, res) {
@@ -76,7 +77,7 @@ class AuthController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async switchRole(req, res) {
@@ -89,8 +90,8 @@ class AuthController {
             const { targetRole, vendorId } = req.body;
             if (targetRole === 'ADMIN') {
                 const adminUser = await userRepository_1.UserRepository.findById(adminId);
-                if (!adminUser) {
-                    return res.status(404).json({ error: 'Admin account not found' });
+                if (!adminUser || !adminUser.isActive || adminUser.role !== client_1.Role.ADMIN) {
+                    return res.status(403).json({ error: 'Forbidden: Active administrator account required' });
                 }
                 const payload = {
                     id: adminUser.id,
@@ -99,7 +100,7 @@ class AuthController {
                     role: adminUser.role,
                     vendorId: adminUser.vendorId
                 };
-                const token = jsonwebtoken_1.default.sign(payload, config_1.config.jwtSecret, { expiresIn: '7d' });
+                const token = jsonwebtoken_1.default.sign(payload, config_1.config.jwtSecret, { expiresIn: '12h' });
                 return res.json({
                     token,
                     user: {
@@ -140,7 +141,79 @@ class AuthController {
             });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async changePassword(req, res) {
+        try {
+            if (!req.user) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+            const { currentPassword, newPassword } = req.body;
+            if (!currentPassword || !newPassword) {
+                return res.status(400).json({ error: 'Current password and new password are required' });
+            }
+            if (String(newPassword).length < 8) {
+                return res.status(400).json({ error: 'New password must be at least 8 characters' });
+            }
+            const user = await userRepository_1.UserRepository.findById(req.user.id);
+            if (!user || !user.isActive) {
+                return res.status(404).json({ error: 'User account not found or inactive' });
+            }
+            const isMatch = await bcryptjs_1.default.compare(currentPassword, user.passwordHash);
+            if (!isMatch) {
+                return res.status(400).json({ error: 'Current password is incorrect' });
+            }
+            const passwordHash = await bcryptjs_1.default.hash(String(newPassword), 10);
+            await userRepository_1.UserRepository.update(user.id, { passwordHash });
+            await auditService_1.AuditService.log({
+                userId: user.id,
+                actorName: user.name,
+                role: user.role,
+                action: 'CHANGE_PASSWORD',
+                entityType: 'User',
+                entityId: user.id,
+                details: `User ${user.username} updated their own password`
+            });
+            return res.json({ success: true, message: 'Password updated successfully' });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async resetPassword(req, res) {
+        try {
+            const { email, username, currentPassword, newPassword } = req.body;
+            const loginIdentifier = String(email || username || '').trim().toLowerCase();
+            if (!loginIdentifier || !currentPassword || !newPassword) {
+                return res.status(400).json({ error: 'Email address, current password, and new password are required' });
+            }
+            if (String(newPassword).length < 8) {
+                return res.status(400).json({ error: 'New password must be at least 8 characters' });
+            }
+            const user = await userRepository_1.UserRepository.findByUsername(loginIdentifier);
+            if (!user || !user.isActive) {
+                return res.status(401).json({ error: 'Invalid email address or current password' });
+            }
+            const isMatch = await bcryptjs_1.default.compare(String(currentPassword), user.passwordHash);
+            if (!isMatch) {
+                return res.status(401).json({ error: 'Invalid email address or current password' });
+            }
+            const passwordHash = await bcryptjs_1.default.hash(String(newPassword), 10);
+            await userRepository_1.UserRepository.update(user.id, { passwordHash });
+            await auditService_1.AuditService.log({
+                userId: user.id,
+                actorName: user.name,
+                role: user.role,
+                action: 'RESET_PASSWORD',
+                entityType: 'User',
+                entityId: user.id,
+                details: `User ${user.username} reset their password from the login screen`
+            });
+            return res.json({ success: true, message: 'Password reset successfully. You can now sign in with your new password.' });
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
 }

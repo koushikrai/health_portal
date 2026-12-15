@@ -10,6 +10,8 @@ import { MasterRepository } from '../repositories/masterRepository';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
+import { safeErrorMessage } from '../config';
 
 // Disk storage for uploaded PDF reports
 const storage = multer.diskStorage({
@@ -21,9 +23,10 @@ const storage = multer.diskStorage({
     cb(null, dir);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.pdf';
-    const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
-    cb(null, `${base}_${Date.now()}${ext}`);
+    const ext = path.extname(file.originalname).toLowerCase() === '.pdf' ? '.pdf' : '.pdf';
+    const base = path.basename(file.originalname, path.extname(file.originalname)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+    const rand = crypto.randomUUID().slice(0, 8);
+    cb(null, `${base}_${Date.now()}_${rand}${ext}`);
   }
 });
 
@@ -69,7 +72,7 @@ export class ReportsController {
 
       return res.json({ reports });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -122,9 +125,10 @@ export class ReportsController {
         ? `[Examining Physician: ${doctorName}] ${cleanNotes}`
         : cleanNotes;
 
-      // Upsert Report (handles both initial generation and subsequent updates/re-certification)
+      // Upsert Report — never allow arbitrary client-supplied fileUrl to point to other clinics' files on disk
       const existingReport = await ReportRepository.findByRequestId(requestId);
       const repId = existingReport?.id || `REP-${String(repCount + 81).padStart(4, '0')}`;
+      const safeFileUrl = existingReport?.fileUrl || '';
 
       const report = await ReportRepository.upsert(
         requestId,
@@ -140,7 +144,7 @@ export class ReportsController {
           remarks: formattedRemarks,
           labData: parsedLabData,
           validityTerm: parsedValidityTerm,
-          fileUrl: fileUrl || ''
+          fileUrl: safeFileUrl
         },
         {
           result: result as ReportResult,
@@ -149,7 +153,7 @@ export class ReportsController {
           remarks: formattedRemarks,
           labData: parsedLabData,
           validityTerm: parsedValidityTerm,
-          fileUrl: fileUrl || ''
+          fileUrl: safeFileUrl
         }
       );
 
@@ -168,7 +172,7 @@ export class ReportsController {
 
       return res.status(201).json({ report });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -221,7 +225,7 @@ export class ReportsController {
 
       return res.json({ certificate: cert });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -250,7 +254,7 @@ export class ReportsController {
       const fileStream = StorageService.createReadStream(filename);
       return fileStream.pipe(res);
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 

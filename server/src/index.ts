@@ -31,16 +31,38 @@ app.use(cors({
   credentials: true
 }));
 
-// Rate limiter for authentication endpoints
+// Rate limiters: strict auth throttling + general API + PII search/upload throttling
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 login/switch requests per windowMs
+  max: 15, // max 15 auth attempts per 15 min per IP
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many authentication attempts, please try again after 15 minutes' }
 });
 
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 400, // general API ceiling per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please slow down and try again shortly' }
+});
+
+const sensitiveSearchUploadLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000, // 5 minutes
+  max: 60, // protect employee PII search & bulk PDF upload from scraping/abuse
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Rate limit exceeded for sensitive search/upload operation' }
+});
+
 app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
+app.use('/api/auth/switch-role', authLimiter);
+app.use('/api/auth/change-password', authLimiter);
+app.use('/api/employees/search', sensitiveSearchUploadLimiter);
+app.use('/api/reports/bulk-upload', sensitiveSearchUploadLimiter);
+app.use('/api', apiLimiter);
 
 // Limit standard JSON body size to 1MB (Multer handles multi-part PDF streams separately)
 app.use(express.json({ limit: '1mb' }));

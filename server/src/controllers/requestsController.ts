@@ -6,6 +6,7 @@ import { RequestRepository } from '../repositories/requestRepository';
 import { EmployeeRepository } from '../repositories/employeeRepository';
 import { VendorRepository } from '../repositories/vendorRepository';
 import { MasterRepository } from '../repositories/masterRepository';
+import { safeErrorMessage } from '../config';
 
 export class RequestsController {
   static async list(req: Request, res: Response) {
@@ -26,7 +27,7 @@ export class RequestsController {
 
       return res.json({ requests });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -115,7 +116,7 @@ export class RequestsController {
 
       return res.status(201).json({ request: createdRequest });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -211,7 +212,7 @@ export class RequestsController {
         skipped
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -364,7 +365,7 @@ export class RequestsController {
         notFound
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -409,7 +410,7 @@ export class RequestsController {
 
       return res.json({ request });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -437,7 +438,7 @@ export class RequestsController {
 
       return res.json({ request });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -470,7 +471,7 @@ export class RequestsController {
 
       return res.json({ request });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -482,9 +483,14 @@ export class RequestsController {
       const existing = await RequestRepository.findById(id);
       if (!existing) return res.status(404).json({ error: 'Request not found' });
 
-      // Guardrail: clinic role cannot update request of another clinic
-      if (req.user?.role === 'CLINIC' && existing.vendorId !== req.user.vendorId) {
-        return res.status(403).json({ error: 'Forbidden: Cannot update requests for another clinic' });
+      // Guardrail: clinic role cannot update request of another clinic or reassign vendorId/department
+      if (req.user?.role === 'CLINIC') {
+        if (existing.vendorId !== req.user.vendorId) {
+          return res.status(403).json({ error: 'Forbidden: Cannot update requests for another clinic' });
+        }
+        if (vendorId !== undefined || department !== undefined) {
+          return res.status(403).json({ error: 'Forbidden: Clinic users cannot reassign clinic or department' });
+        }
       }
 
       const updateData: any = {};
@@ -518,7 +524,7 @@ export class RequestsController {
 
       return res.json({ request });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

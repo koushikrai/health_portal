@@ -13,6 +13,7 @@ interface SidebarProps {
   onSelectTab: (tabId: string) => void;
   userRole: string;
   userName: string;
+  allowedTabs?: string[];
   onSwitchRole: (role: string, vendorId?: string) => void;
   onLogout: () => void;
 }
@@ -22,6 +23,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   userRole,
   userName,
+  allowedTabs,
   onSwitchRole,
   onLogout
 }) => {
@@ -43,8 +45,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const visibleItems = navItems.filter(item => {
+    if (userRole === 'ADMIN') return true;
+    if (allowedTabs && allowedTabs.length > 0) {
+      return allowedTabs.includes(item.id);
+    }
     if (!item.allowedRoles) return true;
-    return item.allowedRoles.includes(userRole) || userRole === 'ADMIN';
+    return item.allowedRoles.includes(userRole);
   });
 
   return (

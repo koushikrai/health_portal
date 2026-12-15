@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { AuditRepository } from '../repositories/auditRepository';
+import { safeErrorMessage } from '../config';
 
 export class AuditController {
   static async list(req: Request, res: Response) {
@@ -8,7 +9,7 @@ export class AuditController {
       const logs = await AuditRepository.list(limit);
       return res.json({ logs });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

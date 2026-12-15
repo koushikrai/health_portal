@@ -1,13 +1,36 @@
 import { z } from 'zod';
 
 export const loginSchema = z.object({
-  username: z.string().min(1, 'Username is required'),
+  email: z.string().email('Valid email address is required').optional(),
+  username: z.string().min(1, 'Email address is required').optional(),
   password: z.string().min(1, 'Password is required')
+}).refine((data) => Boolean((data.email || data.username || '').trim()), {
+  message: 'Email address is required',
+  path: ['email']
 });
 
 export const switchRoleSchema = z.object({
   targetRole: z.enum(['ADMIN', 'HR', 'REQUESTER', 'CENTRAL', 'CLINIC', 'FINANCE']),
   vendorId: z.string().optional().nullable()
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128)
+});
+
+export const resetPasswordSchema = z.object({
+  email: z.string().email('Valid email address is required').optional(),
+  username: z.string().min(1, 'Email address is required').optional(),
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128)
+}).refine((data) => Boolean((data.email || data.username || '').trim()), {
+  message: 'Email address is required',
+  path: ['email']
+});
+
+export const adminResetPasswordSchema = z.object({
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128)
 });
 
 export const createRequestSchema = z.object({
@@ -92,18 +115,18 @@ export const rejectInvoiceSchema = z.object({
 });
 
 export const createUserSchema = z.object({
-  username: z.string().min(2, 'Username must be at least 2 characters'),
-  name: z.string().min(2, 'Name must be at least 2 characters'),
+  username: z.string().min(2, 'Username must be at least 2 characters').max(80),
+  name: z.string().min(2, 'Name must be at least 2 characters').max(120),
   role: z.enum(['ADMIN', 'HR', 'REQUESTER', 'CENTRAL', 'CLINIC', 'FINANCE']),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
   vendorId: z.string().optional().nullable(),
   isActive: z.boolean().optional()
 });
 
 export const updateUserSchema = z.object({
-  name: z.string().optional(),
+  name: z.string().max(120).optional(),
   role: z.enum(['ADMIN', 'HR', 'REQUESTER', 'CENTRAL', 'CLINIC', 'FINANCE']).optional(),
-  password: z.string().min(6).optional().or(z.literal('')),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional().or(z.literal('')),
   vendorId: z.string().optional().nullable(),
   isActive: z.boolean().optional()
 });
@@ -203,4 +226,70 @@ export const assignBulkSlotSchema = z.object({
   vendorId: z.string().optional(),
   apptDate: z.string().optional().nullable(),
   note: z.string().optional()
+});
+
+export const createLocationSchema = z.object({
+  name: z.string().min(2, 'Location name is required').max(160),
+  region: z.string().max(40).optional(),
+  code: z.string().max(32).optional()
+});
+
+export const updateLocationSchema = z.object({
+  name: z.string().min(2).max(160).optional(),
+  region: z.string().max(40).optional(),
+  code: z.string().max(32).optional(),
+  isActive: z.boolean().optional()
+});
+
+const employeeFieldsSchema = z.object({
+  employeeNo: z.string().min(1, 'SAP ID is required').max(40),
+  name: z.string().min(1, 'Employee name is required').max(160),
+  iqamaId: z.string().max(40).optional().nullable(),
+  department: z.string().max(120).optional().nullable(),
+  division: z.string().max(120).optional().nullable(),
+  position: z.string().max(120).optional().nullable(),
+  jobDesc: z.string().max(160).optional().nullable(),
+  employeeGroup: z.string().max(60).optional().nullable(),
+  nationality: z.string().max(80).optional().nullable(),
+  gender: z.string().max(20).optional().nullable(),
+  costCenter: z.string().max(40).optional().nullable(),
+  costCenterDesc: z.string().max(160).optional().nullable(),
+  status: z.string().max(40).optional()
+});
+
+export const createEmployeeSchema = employeeFieldsSchema;
+export const updateEmployeeSchema = employeeFieldsSchema.partial();
+
+export const bulkImportEmployeesSchema = z.object({
+  employees: z.array(employeeFieldsSchema.partial()).min(1, 'At least one employee row is required').max(1000, 'Maximum 1000 employees per bulk import request')
+});
+
+export const bulkImportUsersSchema = z.object({
+  users: z.array(z.object({
+    email: z.string().optional(),
+    username: z.string().optional(),
+    name: z.string().optional(),
+    role: z.string().optional(),
+    password: z.string().optional(),
+    clinicCode: z.string().optional().nullable(),
+    vendorId: z.string().optional().nullable(),
+    status: z.string().optional(),
+    isActive: z.boolean().optional()
+  })).min(1, 'At least one user row is required').max(500, 'Maximum 500 users per bulk import request')
+});
+
+export const bulkImportClinicsSchema = z.object({
+  clinics: z.array(z.object({
+    code: z.string().optional(),
+    name: z.string().optional(),
+    sapVendorNo: z.string().optional().nullable(),
+    crNumber: z.string().optional().nullable(),
+    vatNumber: z.string().optional().nullable(),
+    tier: z.string().optional(),
+    saudization: z.union([z.number(), z.string()]).optional(),
+    contractNo: z.string().optional().nullable(),
+    paymentTerms: z.union([z.number(), z.string()]).optional(),
+    invoicingType: z.string().optional(),
+    notes: z.string().optional()
+  })).min(1, 'At least one clinic row is required').max(200, 'Maximum 200 clinics per bulk import request')
 });

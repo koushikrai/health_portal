@@ -3,7 +3,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.MastersController = void 0;
 const masterRepository_1 = require("../repositories/masterRepository");
 const locationService_1 = require("../services/locationService");
+const rbacService_1 = require("../services/rbacService");
 class MastersController {
+    static async getRbacMatrix(req, res) {
+        try {
+            const rbac = rbacService_1.RbacService.getMatrix();
+            return res.json(rbac);
+        }
+        catch (e) {
+            return res.status(500).json({ error: e.message });
+        }
+    }
     static async getLocations(req, res) {
         try {
             const locations = locationService_1.LocationService.listLocations(false);

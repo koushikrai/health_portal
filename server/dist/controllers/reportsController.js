@@ -16,6 +16,8 @@ const masterRepository_1 = require("../repositories/masterRepository");
 const multer_1 = __importDefault(require("multer"));
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
+const crypto_1 = __importDefault(require("crypto"));
+const config_1 = require("../config");
 // Disk storage for uploaded PDF reports
 const storage = multer_1.default.diskStorage({
     destination: (req, file, cb) => {
@@ -26,9 +28,10 @@ const storage = multer_1.default.diskStorage({
         cb(null, dir);
     },
     filename: (req, file, cb) => {
-        const ext = path_1.default.extname(file.originalname) || '.pdf';
-        const base = path_1.default.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
-        cb(null, `${base}_${Date.now()}${ext}`);
+        const ext = path_1.default.extname(file.originalname).toLowerCase() === '.pdf' ? '.pdf' : '.pdf';
+        const base = path_1.default.basename(file.originalname, path_1.default.extname(file.originalname)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+        const rand = crypto_1.default.randomUUID().slice(0, 8);
+        cb(null, `${base}_${Date.now()}_${rand}${ext}`);
     }
 });
 exports.uploadReportsMulter = (0, multer_1.default)({
@@ -72,7 +75,7 @@ class ReportsController {
             return res.json({ reports });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async submitResult(req, res) {
@@ -118,9 +121,10 @@ class ReportsController {
             const formattedRemarks = doctorName
                 ? `[Examining Physician: ${doctorName}] ${cleanNotes}`
                 : cleanNotes;
-            // Upsert Report (handles both initial generation and subsequent updates/re-certification)
+            // Upsert Report — never allow arbitrary client-supplied fileUrl to point to other clinics' files on disk
             const existingReport = await reportRepository_1.ReportRepository.findByRequestId(requestId);
             const repId = existingReport?.id || `REP-${String(repCount + 81).padStart(4, '0')}`;
+            const safeFileUrl = existingReport?.fileUrl || '';
             const report = await reportRepository_1.ReportRepository.upsert(requestId, {
                 id: repId,
                 requestId,
@@ -133,7 +137,7 @@ class ReportsController {
                 remarks: formattedRemarks,
                 labData: parsedLabData,
                 validityTerm: parsedValidityTerm,
-                fileUrl: fileUrl || ''
+                fileUrl: safeFileUrl
             }, {
                 result: result,
                 testDate: tDate,
@@ -141,7 +145,7 @@ class ReportsController {
                 remarks: formattedRemarks,
                 labData: parsedLabData,
                 validityTerm: parsedValidityTerm,
-                fileUrl: fileUrl || ''
+                fileUrl: safeFileUrl
             });
             // Update Request status to COMPLETED
             await requestRepository_1.RequestRepository.update(requestId, { status: client_1.RequestStatus.COMPLETED });
@@ -157,7 +161,7 @@ class ReportsController {
             return res.status(201).json({ report });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async getCertificate(req, res) {
@@ -206,7 +210,7 @@ class ReportsController {
             return res.json({ certificate: cert });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async downloadReportFile(req, res) {
@@ -231,7 +235,7 @@ class ReportsController {
             return fileStream.pipe(res);
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async bulkUploadPdf(req, res) {

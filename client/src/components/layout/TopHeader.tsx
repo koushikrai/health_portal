@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTheme } from '../../theme/ThemeContext';
 import { ThemeSelectorModal } from '../ui/ThemeSelectorModal';
+import { ChangePasswordModal } from '../common/ChangePasswordModal';
 
 interface TopHeaderProps {
   currentTabLabel: string;
@@ -21,6 +22,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const { theme } = useTheme();
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   return (
     <>
@@ -194,6 +196,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
           </div>
 
+          {/* Reset / Change Password Button */}
+          <button
+            onClick={() => setIsChangePasswordOpen(true)}
+            title="Reset / Change Password"
+            className="p-1.5 text-slate-500 hover:text-secondary hover:bg-orange-50 rounded-lg transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[19px]">lock_reset</span>
+          </button>
+
           {/* Logout Button */}
           <button
             onClick={onLogout}
@@ -209,6 +220,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       <ThemeSelectorModal
         isOpen={isThemeModalOpen}
         onClose={() => setIsThemeModalOpen(false)}
+      />
+
+      {/* Self-Service Reset / Change Password Modal */}
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+        userName={userName}
       />
     </>
   );

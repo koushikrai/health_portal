@@ -14,6 +14,9 @@ import { validateBody } from '../middlewares/validate';
 import {
   loginSchema,
   switchRoleSchema,
+  changePasswordSchema,
+  resetPasswordSchema,
+  adminResetPasswordSchema,
   createRequestSchema,
   bulkCreateRequestsSchema,
   batchAssignSchema,
@@ -34,7 +37,14 @@ import {
   createSlotRequestSchema,
   allocateSlotsSchema,
   assignSingleSlotSchema,
-  assignBulkSlotSchema
+  assignBulkSlotSchema,
+  createLocationSchema,
+  updateLocationSchema,
+  createEmployeeSchema,
+  updateEmployeeSchema,
+  bulkImportEmployeesSchema,
+  bulkImportUsersSchema,
+  bulkImportClinicsSchema
 } from '../validators/schemas';
 import { Role } from '@prisma/client';
 
@@ -49,7 +59,9 @@ router.get('/health', DashboardController.getHealth);
 // 1. Authentication & Session Endpoints
 // ==========================================
 router.post('/auth/login', validateBody(loginSchema), AuthController.login);
+router.post('/auth/reset-password', validateBody(resetPasswordSchema), AuthController.resetPassword);
 router.get('/auth/me', authenticate, AuthController.me);
+router.post('/auth/change-password', authenticate, validateBody(changePasswordSchema), AuthController.changePassword);
 router.post('/auth/switch-role', authenticate, requireRole([Role.ADMIN]), validateBody(switchRoleSchema), AuthController.switchRole);
 
 // ==========================================
@@ -89,6 +101,7 @@ router.get(
 // ==========================================
 router.get('/masters/departments', authenticate, MastersController.getDepartments);
 router.get('/masters/locations', authenticate, MastersController.getLocations);
+router.get('/masters/rbac', authenticate, MastersController.getRbacMatrix);
 router.get('/masters/tests', authenticate, MastersController.getTests);
 router.get('/masters/clinics', authenticate, MastersController.getClinics);
 router.get(
@@ -102,7 +115,12 @@ router.get(
 // 5. Medical Clearance Requests & Triage
 // ==========================================
 router.get('/requests', authenticate, RequestsController.list);
-router.get('/requests/batches', authenticate, RequestsController.listBatches);
+router.get(
+  '/requests/batches',
+  authenticate,
+  requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.ADMIN]),
+  RequestsController.listBatches
+);
 router.post(
   '/requests',
   authenticate,
@@ -222,7 +240,7 @@ router.post(
 router.get(
   '/audit-logs',
   authenticate,
-  requireRole([Role.HR, Role.CENTRAL, Role.FINANCE, Role.ADMIN]),
+  requireRole([Role.ADMIN]),
   AuditController.list
 );
 
@@ -232,10 +250,13 @@ router.get(
 router.get('/admin/overview', authenticate, requireRole([Role.ADMIN]), AdminController.getSystemOverview);
 router.get('/admin/users', authenticate, requireRole([Role.ADMIN]), AdminController.listUsers);
 router.post('/admin/users', authenticate, requireRole([Role.ADMIN]), validateBody(createUserSchema), AdminController.createUser);
+router.post('/admin/users/bulk', authenticate, requireRole([Role.ADMIN]), validateBody(bulkImportUsersSchema), AdminController.bulkImportUsers);
 router.patch('/admin/users/:id', authenticate, requireRole([Role.ADMIN]), validateBody(updateUserSchema), AdminController.updateUser);
+router.post('/admin/users/:id/reset-password', authenticate, requireRole([Role.ADMIN]), validateBody(adminResetPasswordSchema), AdminController.resetUserPassword);
 router.delete('/admin/users/:id', authenticate, requireRole([Role.ADMIN]), AdminController.deleteUser);
 
 router.post('/admin/clinics', authenticate, requireRole([Role.ADMIN, Role.CENTRAL]), validateBody(createClinicSchema), AdminController.createClinic);
+router.post('/admin/clinics/bulk', authenticate, requireRole([Role.ADMIN]), validateBody(bulkImportClinicsSchema), AdminController.bulkImportClinics);
 router.patch('/admin/clinics/:id', authenticate, requireRole([Role.ADMIN, Role.CENTRAL]), validateBody(updateClinicSchema), AdminController.updateClinic);
 router.delete('/admin/clinics/:id', authenticate, requireRole([Role.ADMIN]), AdminController.deleteClinic);
 
@@ -250,16 +271,21 @@ router.post('/admin/slots/:id/restore', authenticate, requireRole([Role.ADMIN]),
 
 // Dynamic KSA Locations (Admin)
 router.get('/admin/locations', authenticate, requireRole([Role.ADMIN]), AdminController.listLocations);
-router.post('/admin/locations', authenticate, requireRole([Role.ADMIN]), AdminController.createLocation);
-router.patch('/admin/locations/:id', authenticate, requireRole([Role.ADMIN]), AdminController.updateLocation);
+router.post('/admin/locations', authenticate, requireRole([Role.ADMIN]), validateBody(createLocationSchema), AdminController.createLocation);
+router.patch('/admin/locations/:id', authenticate, requireRole([Role.ADMIN]), validateBody(updateLocationSchema), AdminController.updateLocation);
 router.delete('/admin/locations/:id', authenticate, requireRole([Role.ADMIN]), AdminController.deleteLocation);
 
 // Employee Master Database (Admin Single + Bulk Excel/CSV)
 router.get('/admin/employees', authenticate, requireRole([Role.ADMIN]), AdminController.listEmployees);
-router.post('/admin/employees', authenticate, requireRole([Role.ADMIN]), AdminController.createEmployee);
-router.post('/admin/employees/bulk', authenticate, requireRole([Role.ADMIN]), AdminController.bulkImportEmployees);
-router.patch('/admin/employees/:id', authenticate, requireRole([Role.ADMIN]), AdminController.updateEmployee);
+router.post('/admin/employees', authenticate, requireRole([Role.ADMIN]), validateBody(createEmployeeSchema), AdminController.createEmployee);
+router.post('/admin/employees/bulk', authenticate, requireRole([Role.ADMIN]), validateBody(bulkImportEmployeesSchema), AdminController.bulkImportEmployees);
+router.patch('/admin/employees/:id', authenticate, requireRole([Role.ADMIN]), validateBody(updateEmployeeSchema), AdminController.updateEmployee);
 router.delete('/admin/employees/:id', authenticate, requireRole([Role.ADMIN]), AdminController.deleteEmployee);
+
+// Dynamic RBAC Matrix (Admin)
+router.get('/admin/rbac', authenticate, requireRole([Role.ADMIN]), AdminController.getRbacMatrix);
+router.put('/admin/rbac', authenticate, requireRole([Role.ADMIN]), AdminController.updateRbacMatrix);
+router.post('/admin/rbac/reset', authenticate, requireRole([Role.ADMIN]), AdminController.resetRbacMatrix);
 
 // ==========================================
 // 10. Medical Slot Portal & Advance Pre-Booking

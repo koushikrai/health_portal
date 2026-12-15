@@ -7,6 +7,7 @@ const auditService_1 = require("../services/auditService");
 const invoiceRepository_1 = require("../repositories/invoiceRepository");
 const requestRepository_1 = require("../repositories/requestRepository");
 const masterRepository_1 = require("../repositories/masterRepository");
+const config_1 = require("../config");
 class InvoicesController {
     static async list(req, res) {
         try {
@@ -21,7 +22,7 @@ class InvoicesController {
             return res.json({ invoices });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async submit(req, res) {
@@ -91,7 +92,7 @@ class InvoicesController {
             return res.status(201).json({ invoice });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async audit(req, res) {
@@ -101,7 +102,7 @@ class InvoicesController {
             return res.json(auditResult);
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async clear(req, res) {
@@ -127,7 +128,7 @@ class InvoicesController {
             return res.json({ invoice });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
     static async reject(req, res) {
@@ -152,7 +153,7 @@ class InvoicesController {
             return res.json({ invoice });
         }
         catch (e) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
         }
     }
 }

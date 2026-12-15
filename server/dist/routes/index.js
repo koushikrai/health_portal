@@ -24,7 +24,9 @@ router.get('/health', dashboardController_1.DashboardController.getHealth);
 // 1. Authentication & Session Endpoints
 // ==========================================
 router.post('/auth/login', (0, validate_1.validateBody)(schemas_1.loginSchema), authController_1.AuthController.login);
+router.post('/auth/reset-password', (0, validate_1.validateBody)(schemas_1.resetPasswordSchema), authController_1.AuthController.resetPassword);
 router.get('/auth/me', auth_1.authenticate, authController_1.AuthController.me);
+router.post('/auth/change-password', auth_1.authenticate, (0, validate_1.validateBody)(schemas_1.changePasswordSchema), authController_1.AuthController.changePassword);
 router.post('/auth/switch-role', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.switchRoleSchema), authController_1.AuthController.switchRole);
 // ==========================================
 // 2. Dashboard & KPI Analytics
@@ -41,6 +43,7 @@ router.get('/employees/:id/eligibility', auth_1.authenticate, (0, auth_1.require
 // ==========================================
 router.get('/masters/departments', auth_1.authenticate, mastersController_1.MastersController.getDepartments);
 router.get('/masters/locations', auth_1.authenticate, mastersController_1.MastersController.getLocations);
+router.get('/masters/rbac', auth_1.authenticate, mastersController_1.MastersController.getRbacMatrix);
 router.get('/masters/tests', auth_1.authenticate, mastersController_1.MastersController.getTests);
 router.get('/masters/clinics', auth_1.authenticate, mastersController_1.MastersController.getClinics);
 router.get('/masters/rates', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.CENTRAL, client_1.Role.FINANCE]), mastersController_1.MastersController.getRates);
@@ -48,7 +51,7 @@ router.get('/masters/rates', auth_1.authenticate, (0, auth_1.requireRole)([clien
 // 5. Medical Clearance Requests & Triage
 // ==========================================
 router.get('/requests', auth_1.authenticate, requestsController_1.RequestsController.list);
-router.get('/requests/batches', auth_1.authenticate, requestsController_1.RequestsController.listBatches);
+router.get('/requests/batches', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.HR, client_1.Role.REQUESTER, client_1.Role.CENTRAL, client_1.Role.ADMIN]), requestsController_1.RequestsController.listBatches);
 router.post('/requests', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.HR, client_1.Role.REQUESTER, client_1.Role.CENTRAL]), (0, validate_1.validateBody)(schemas_1.createRequestSchema), requestsController_1.RequestsController.create);
 router.post('/requests/bulk', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.HR, client_1.Role.REQUESTER, client_1.Role.CENTRAL]), (0, validate_1.validateBody)(schemas_1.bulkCreateRequestsSchema), requestsController_1.RequestsController.bulkCreate);
 router.patch('/requests/batch-assign', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.CENTRAL, client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.batchAssignSchema), requestsController_1.RequestsController.batchAssign);
@@ -76,16 +79,19 @@ router.post('/invoices/:id/reject', auth_1.authenticate, (0, auth_1.requireRole)
 // ==========================================
 // 8. Security & System Audit Trail
 // ==========================================
-router.get('/audit-logs', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.HR, client_1.Role.CENTRAL, client_1.Role.FINANCE, client_1.Role.ADMIN]), auditController_1.AuditController.list);
+router.get('/audit-logs', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), auditController_1.AuditController.list);
 // ==========================================
 // 9. Master Administration & Governance
 // ==========================================
 router.get('/admin/overview', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.getSystemOverview);
 router.get('/admin/users', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.listUsers);
 router.post('/admin/users', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.createUserSchema), adminController_1.AdminController.createUser);
+router.post('/admin/users/bulk', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.bulkImportUsersSchema), adminController_1.AdminController.bulkImportUsers);
 router.patch('/admin/users/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.updateUserSchema), adminController_1.AdminController.updateUser);
+router.post('/admin/users/:id/reset-password', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.adminResetPasswordSchema), adminController_1.AdminController.resetUserPassword);
 router.delete('/admin/users/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.deleteUser);
 router.post('/admin/clinics', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN, client_1.Role.CENTRAL]), (0, validate_1.validateBody)(schemas_1.createClinicSchema), adminController_1.AdminController.createClinic);
+router.post('/admin/clinics/bulk', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.bulkImportClinicsSchema), adminController_1.AdminController.bulkImportClinics);
 router.patch('/admin/clinics/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN, client_1.Role.CENTRAL]), (0, validate_1.validateBody)(schemas_1.updateClinicSchema), adminController_1.AdminController.updateClinic);
 router.delete('/admin/clinics/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.deleteClinic);
 router.post('/admin/contracts', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN, client_1.Role.CENTRAL, client_1.Role.FINANCE]), (0, validate_1.validateBody)(schemas_1.createContractSchema), adminController_1.AdminController.createContract);
@@ -97,15 +103,19 @@ router.post('/admin/slots/:id/expire', auth_1.authenticate, (0, auth_1.requireRo
 router.post('/admin/slots/:id/restore', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.restoreSlot);
 // Dynamic KSA Locations (Admin)
 router.get('/admin/locations', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.listLocations);
-router.post('/admin/locations', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.createLocation);
-router.patch('/admin/locations/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.updateLocation);
+router.post('/admin/locations', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.createLocationSchema), adminController_1.AdminController.createLocation);
+router.patch('/admin/locations/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.updateLocationSchema), adminController_1.AdminController.updateLocation);
 router.delete('/admin/locations/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.deleteLocation);
 // Employee Master Database (Admin Single + Bulk Excel/CSV)
 router.get('/admin/employees', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.listEmployees);
-router.post('/admin/employees', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.createEmployee);
-router.post('/admin/employees/bulk', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.bulkImportEmployees);
-router.patch('/admin/employees/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.updateEmployee);
+router.post('/admin/employees', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.createEmployeeSchema), adminController_1.AdminController.createEmployee);
+router.post('/admin/employees/bulk', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.bulkImportEmployeesSchema), adminController_1.AdminController.bulkImportEmployees);
+router.patch('/admin/employees/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), (0, validate_1.validateBody)(schemas_1.updateEmployeeSchema), adminController_1.AdminController.updateEmployee);
 router.delete('/admin/employees/:id', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.deleteEmployee);
+// Dynamic RBAC Matrix (Admin)
+router.get('/admin/rbac', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.getRbacMatrix);
+router.put('/admin/rbac', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.updateRbacMatrix);
+router.post('/admin/rbac/reset', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.ADMIN]), adminController_1.AdminController.resetRbacMatrix);
 // ==========================================
 // 10. Medical Slot Portal & Advance Pre-Booking
 // ==========================================

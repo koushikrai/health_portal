@@ -4,6 +4,7 @@ import { Role } from '@prisma/client';
 import { AuditService } from '../services/auditService';
 import { SettingsService } from '../services/settingsService';
 import { LocationService } from '../services/locationService';
+import { RbacService } from '../services/rbacService';
 import { UserRepository } from '../repositories/userRepository';
 import { EmployeeRepository } from '../repositories/employeeRepository';
 import { VendorRepository } from '../repositories/vendorRepository';
@@ -12,6 +13,7 @@ import { ReportRepository } from '../repositories/reportRepository';
 import { InvoiceRepository } from '../repositories/invoiceRepository';
 import { SlotRepository } from '../repositories/slotRepository';
 import { MasterRepository } from '../repositories/masterRepository';
+import { safeErrorMessage } from '../config';
 
 export class AdminController {
   // ==========================================
@@ -38,7 +40,7 @@ export class AdminController {
 
       return res.json({ users: sanitized });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -94,7 +96,7 @@ export class AdminController {
         }
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -142,7 +144,7 @@ export class AdminController {
         }
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -191,7 +193,264 @@ export class AdminController {
 
       return res.json({ message: `User '${user.username}' permanently deleted` });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async resetUserPassword(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const { newPassword } = req.body;
+
+      if (!newPassword || String(newPassword).length < 8) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters' });
+      }
+
+      const user = await UserRepository.findById(id);
+      if (!user) {
+        return res.status(404).json({ error: 'User account not found' });
+      }
+
+      const passwordHash = await bcrypt.hash(String(newPassword), 10);
+      await UserRepository.update(user.id, { passwordHash });
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'ADMIN_RESET_PASSWORD',
+        entityType: 'User',
+        entityId: user.id,
+        details: `Administrator reset password for user '${user.username}' (${user.name}, role: ${user.role})`
+      });
+
+      return res.json({
+        success: true,
+        message: `Password updated for ${user.name} (${user.username})`
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async bulkImportUsers(req: Request, res: Response) {
+    try {
+      const { users } = req.body;
+      if (!Array.isArray(users) || users.length === 0) {
+        return res.status(400).json({ error: 'An array of users is required' });
+      }
+
+      const validRoles = new Set(['ADMIN', 'HR', 'REQUESTER', 'CENTRAL', 'CLINIC', 'FINANCE']);
+      const allClinics = await MasterRepository.getClinicsWithContractsAndLatestSlot();
+      const clinicByCode = new Map<string, string>();
+      for (const c of allClinics) {
+        if (c.code) clinicByCode.set(c.code.toUpperCase(), c.id);
+        clinicByCode.set(c.id.toUpperCase(), c.id);
+      }
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      const skipped: Array<{ row: number; email?: string; reason: string }> = [];
+
+      for (let i = 0; i < users.length; i++) {
+        const row = users[i] || {};
+        const email = String(row.email || row.username || '').trim().toLowerCase();
+        const name = String(row.name || '').trim();
+        const roleRaw = String(row.role || 'HR').trim().toUpperCase();
+        const password = String(row.password || '').trim();
+
+        if (!email || !email.includes('@')) {
+          skipped.push({ row: i + 1, email, reason: 'Valid Email address is required' });
+          continue;
+        }
+        if (!name) {
+          skipped.push({ row: i + 1, email, reason: 'Full Name is required' });
+          continue;
+        }
+        if (!validRoles.has(roleRaw)) {
+          skipped.push({ row: i + 1, email, reason: `Invalid role '${roleRaw}' (allowed: ADMIN, HR, REQUESTER, CENTRAL, CLINIC, FINANCE)` });
+          continue;
+        }
+
+        const resolvedVendorId =
+          roleRaw === 'CLINIC'
+            ? (row.vendorId || (row.clinicCode ? clinicByCode.get(String(row.clinicCode).trim().toUpperCase()) : null) || null)
+            : null;
+        const isActive = row.isActive !== undefined
+          ? Boolean(row.isActive)
+          : String(row.status || 'Active').toLowerCase() !== 'inactive';
+
+        try {
+          const existing = await UserRepository.findByUsername(email);
+          if (existing) {
+            const updateData: any = {
+              name,
+              role: roleRaw as Role,
+              vendorId: resolvedVendorId,
+              isActive
+            };
+            if (password && password.length >= 8) {
+              updateData.passwordHash = await bcrypt.hash(password, 10);
+            }
+            await UserRepository.update(existing.id, updateData);
+            updatedCount++;
+          } else {
+            if (!password || password.length < 8) {
+              skipped.push({ row: i + 1, email, reason: 'Password (min 8 chars) is required for new users' });
+              continue;
+            }
+            const passwordHash = await bcrypt.hash(password, 10);
+            await UserRepository.create({
+              username: email,
+              name,
+              role: roleRaw as Role,
+              passwordHash,
+              vendorId: resolvedVendorId,
+              isActive
+            });
+            createdCount++;
+          }
+        } catch (err: any) {
+          skipped.push({ row: i + 1, email, reason: err.message || 'Database error' });
+        }
+      }
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'BULK_IMPORT_USERS',
+        entityType: 'User',
+        entityId: 'BULK',
+        details: `Bulk user import: ${createdCount} created, ${updatedCount} updated, ${skipped.length} skipped`
+      });
+
+      return res.status(201).json({
+        success: true,
+        createdCount,
+        updatedCount,
+        skippedCount: skipped.length,
+        skipped,
+        message: `Imported ${createdCount} new and updated ${updatedCount} existing portal users${skipped.length ? ` (${skipped.length} skipped)` : ''}`
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async bulkImportClinics(req: Request, res: Response) {
+    try {
+      const { clinics } = req.body;
+      if (!Array.isArray(clinics) || clinics.length === 0) {
+        return res.status(400).json({ error: 'An array of clinics is required' });
+      }
+
+      const existingClinics = await MasterRepository.getClinicsWithContractsAndLatestSlot();
+      const byCode = new Map<string, any>();
+      for (const c of existingClinics) {
+        if (c.code) byCode.set(c.code.toUpperCase(), c);
+      }
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      let contractsCreated = 0;
+      const skipped: Array<{ row: number; code?: string; reason: string }> = [];
+
+      for (let i = 0; i < clinics.length; i++) {
+        const row = clinics[i] || {};
+        const code = String(row.code || '').trim().toUpperCase();
+        const name = String(row.name || '').trim();
+
+        if (!code || code.length < 2) {
+          skipped.push({ row: i + 1, code, reason: 'Clinic Code (min 2 chars) is required' });
+          continue;
+        }
+        if (!name || name.length < 2) {
+          skipped.push({ row: i + 1, code, reason: 'Clinic Name is required' });
+          continue;
+        }
+
+        const saudizationNum = row.saudization !== undefined && row.saudization !== '' ? Number(row.saudization) : 40;
+        const paymentTermsNum = row.paymentTerms !== undefined && row.paymentTerms !== '' ? Number(row.paymentTerms) : 30;
+        const contractNo = row.contractNo ? String(row.contractNo).trim() : '';
+
+        try {
+          let vendorRecord = byCode.get(code);
+          if (vendorRecord) {
+            vendorRecord = await VendorRepository.update(vendorRecord.id, {
+              name,
+              sapVendorNo: row.sapVendorNo ? String(row.sapVendorNo).trim() : vendorRecord.sapVendorNo,
+              crNumber: row.crNumber ? String(row.crNumber).trim() : vendorRecord.crNumber,
+              vatNumber: row.vatNumber ? String(row.vatNumber).trim() : vendorRecord.vatNumber,
+              tier: row.tier ? String(row.tier).trim() : vendorRecord.tier,
+              saudization: Number.isNaN(saudizationNum) ? vendorRecord.saudization : saudizationNum,
+              notes: row.notes ? String(row.notes).trim() : vendorRecord.notes
+            });
+            updatedCount++;
+          } else {
+            const vendorId = `V-${code.replace(/[^A-Z0-9]/g, '')}-${Date.now().toString().slice(-4)}`;
+            vendorRecord = await VendorRepository.create({
+              id: vendorId,
+              code,
+              name,
+              sapVendorNo: row.sapVendorNo ? String(row.sapVendorNo).trim() : null,
+              crNumber: row.crNumber ? String(row.crNumber).trim() : null,
+              vatNumber: row.vatNumber ? String(row.vatNumber).trim() : null,
+              tier: row.tier ? String(row.tier).trim() : 'Tier 1 Primary',
+              saudization: Number.isNaN(saudizationNum) ? 40 : saudizationNum,
+              status: 'Active',
+              isActive: true,
+              notes: row.notes ? String(row.notes).trim() : 'Bulk imported clinic'
+            });
+            byCode.set(code, { ...vendorRecord, contracts: [] });
+            createdCount++;
+          }
+
+          if (contractNo) {
+            const existingContracts = byCode.get(code)?.contracts || [];
+            const hasContract = existingContracts.some(
+              (ct: any) => String(ct.contractNo || '').toLowerCase() === contractNo.toLowerCase()
+            );
+            if (!hasContract) {
+              await MasterRepository.createContract({
+                vendorId: vendorRecord.id,
+                contractNo,
+                quoteNo: null,
+                startDate: new Date(),
+                endDate: new Date(new Date().setFullYear(new Date().getFullYear() + 1)),
+                invoicingType: row.invoicingType ? String(row.invoicingType).trim() : 'Ariba portal',
+                paymentTerms: Number.isNaN(paymentTermsNum) ? 30 : paymentTermsNum,
+                notes: row.notes ? [String(row.notes).trim()] : []
+              }, true);
+              contractsCreated++;
+            }
+          }
+        } catch (err: any) {
+          skipped.push({ row: i + 1, code, reason: err.message || 'Database error' });
+        }
+      }
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'BULK_IMPORT_CLINICS',
+        entityType: 'Vendor',
+        entityId: 'BULK',
+        details: `Bulk clinic import: ${createdCount} created, ${updatedCount} updated, ${contractsCreated} contracts added, ${skipped.length} skipped`
+      });
+
+      return res.status(201).json({
+        success: true,
+        createdCount,
+        updatedCount,
+        contractsCreated,
+        skippedCount: skipped.length,
+        skipped,
+        message: `Imported ${createdCount} new clinics, updated ${updatedCount}, added ${contractsCreated} contracts${skipped.length ? ` (${skipped.length} skipped)` : ''}`
+      });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -303,7 +562,7 @@ export class AdminController {
         message: `Successfully onboarded ${clinic.name} (${clinic.code}) with Contract #${contractNo}!`
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -336,7 +595,7 @@ export class AdminController {
 
       return res.json({ clinic });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -361,7 +620,7 @@ export class AdminController {
 
       return res.json({ success: true, message: `Successfully removed clinic ${clinic.name}` });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -398,7 +657,7 @@ export class AdminController {
 
       return res.status(201).json({ contract });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -428,7 +687,7 @@ export class AdminController {
 
       return res.status(201).json({ contractRate });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -438,7 +697,7 @@ export class AdminController {
       await MasterRepository.deleteContractRate(id);
       return res.json({ message: 'Rate card entry removed' });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -489,7 +748,7 @@ export class AdminController {
         roleBreakdown
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -544,7 +803,7 @@ export class AdminController {
         slots: slotsWithExpiry
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -574,7 +833,7 @@ export class AdminController {
 
       return res.json({ settings: updated });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -600,7 +859,7 @@ export class AdminController {
 
       return res.json({ message: `Slot request '${id}' marked as EXPIRED (disappeared from queue)` });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -633,7 +892,7 @@ export class AdminController {
         slotRequest: updated
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -645,7 +904,7 @@ export class AdminController {
       const locations = LocationService.listLocations(true);
       return res.json({ locations });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -739,7 +998,7 @@ export class AdminController {
       const data = await EmployeeRepository.listAll({ search, department, status, limit, offset });
       return res.json(data);
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -806,7 +1065,7 @@ export class AdminController {
         message: `Employee ${employee.name} (${employee.employeeNo}) added to master database`
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -874,7 +1133,7 @@ export class AdminController {
         message: `Employee ${employee.name} (${employee.employeeNo}) updated`
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -908,7 +1167,7 @@ export class AdminController {
             : `Employee ${result.employee.name} has medical history and was set to Inactive`
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -979,7 +1238,62 @@ export class AdminController {
         message: `Imported ${createdCount} new and updated ${updatedCount} existing employees${skipped.length ? ` (${skipped.length} skipped)` : ''}`
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  // ==========================================
+  // 8. Dynamic RBAC Role Security Matrix
+  // ==========================================
+  static async getRbacMatrix(req: Request, res: Response) {
+    try {
+      return res.json(RbacService.getMatrix());
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async updateRbacMatrix(req: Request, res: Response) {
+    try {
+      const { matrix } = req.body;
+      if (!matrix || typeof matrix !== 'object') {
+        return res.status(400).json({ error: 'Valid matrix object is required' });
+      }
+      const updated = RbacService.updateMatrix(matrix, req.user?.name || 'Administrator');
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'UPDATE_RBAC_MATRIX',
+        entityType: 'SystemSetting',
+        entityId: 'RBAC_MATRIX',
+        details: 'Updated dynamic Role-Based Access Control (RBAC) module permissions matrix'
+      });
+
+      return res.json({ ...updated, message: 'Role Security Matrix updated and applied live' });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
+    }
+  }
+
+  static async resetRbacMatrix(req: Request, res: Response) {
+    try {
+      const reset = RbacService.resetDefaults(req.user?.name || 'Administrator');
+
+      await AuditService.log({
+        userId: req.user?.id,
+        actorName: req.user?.name || 'Administrator',
+        role: Role.ADMIN,
+        action: 'RESET_RBAC_MATRIX',
+        entityType: 'SystemSetting',
+        entityId: 'RBAC_MATRIX',
+        details: 'Restored Role-Based Access Control (RBAC) matrix to default enterprise permissions'
+      });
+
+      return res.json({ ...reset, message: 'Role Security Matrix restored to defaults' });
+    } catch (e: any) {
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

@@ -69,6 +69,18 @@ export function App() {
   const [userRole, setUserRole] = useState('HR');
   const [userName, setUserName] = useState('Marcus Sterling');
   const [vendorId, setVendorId] = useState<string | null>(null);
+  const [rbacMatrix, setRbacMatrix] = useState<Record<string, Record<string, boolean>> | null>(null);
+
+  const loadRbacMatrix = async () => {
+    try {
+      const res = await api.getRbacMatrix();
+      if (res.data?.matrix) {
+        setRbacMatrix(res.data.matrix);
+      }
+    } catch {
+      // Fallback to static ROLE_CONFIGS
+    }
+  };
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -86,8 +98,17 @@ export function App() {
       setVendorId(null);
     };
 
+    const handleRbacUpdated = (ev: any) => {
+      if (ev?.detail) setRbacMatrix(ev.detail);
+      else loadRbacMatrix();
+    };
+
     window.addEventListener('ecc_auth_expired', handleAuthExpired);
-    return () => window.removeEventListener('ecc_auth_expired', handleAuthExpired);
+    window.addEventListener('ecc_rbac_updated', handleRbacUpdated);
+    return () => {
+      window.removeEventListener('ecc_auth_expired', handleAuthExpired);
+      window.removeEventListener('ecc_rbac_updated', handleRbacUpdated);
+    };
   }, []);
 
   const checkSession = async () => {
@@ -105,6 +126,7 @@ export function App() {
         setUserRole(res.data.user.role);
         setUserName(res.data.user.name);
         setVendorId(res.data.user.vendorId || null);
+        loadRbacMatrix();
 
         const isRealAdmin = res.data.user.role === 'ADMIN' || !!res.data.user.impersonatorId;
         if (isRealAdmin) {
@@ -134,6 +156,7 @@ export function App() {
     setUserRole(user.role);
     setUserName(user.name);
     setVendorId(user.vendorId || null);
+    loadRbacMatrix();
     
     if (user.role === 'ADMIN') {
       localStorage.setItem('ecc_real_role', 'ADMIN');
@@ -212,7 +235,17 @@ export function App() {
     admin: 'System Administration'
   };
 
-  const allowedTabs = ROLE_CONFIGS[userRole]?.allowedTabs || [];
+  const allowedTabs = (() => {
+    if (userRole === 'ADMIN') return ROLE_CONFIGS.ADMIN.allowedTabs;
+    if (rbacMatrix) {
+      const dynamicTabs = Object.keys(rbacMatrix).filter((modId) => Boolean(rbacMatrix[modId]?.[userRole]));
+      if (dynamicTabs.some((t) => ['intake', 'requests', 'reports', 'report-updates'].includes(t))) {
+        dynamicTabs.push('batches');
+      }
+      return dynamicTabs;
+    }
+    return ROLE_CONFIGS[userRole]?.allowedTabs || [];
+  })();
   const knownTabs = Object.keys(tabLabels);
   const isKnownTab = currentPathSegment === '' || knownTabs.includes(currentPathSegment);
   const isTabAllowed = userRole === 'ADMIN' || allowedTabs.includes(currentTab);
@@ -225,6 +258,7 @@ export function App() {
         onSelectTab={handleSelectTab}
         userRole={userRole}
         userName={userName}
+        allowedTabs={allowedTabs}
         onSwitchRole={handleSwitchRole}
         onLogout={handleLogout}
       />

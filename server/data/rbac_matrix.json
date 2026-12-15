@@ -1,0 +1,118 @@
+{
+  "matrix": {
+    "dashboard": {
+      "HR": true,
+      "REQUESTER": true,
+      "CENTRAL": true,
+      "CLINIC": false,
+      "FINANCE": true,
+      "ADMIN": true
+    },
+    "intake": {
+      "HR": true,
+      "REQUESTER": true,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "slots": {
+      "HR": true,
+      "REQUESTER": false,
+      "CENTRAL": true,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "requests": {
+      "HR": false,
+      "REQUESTER": true,
+      "CENTRAL": true,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "reports": {
+      "HR": false,
+      "REQUESTER": true,
+      "CENTRAL": true,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "report-updates": {
+      "HR": true,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "clinic": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": true,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "finance": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": true,
+      "ADMIN": true
+    },
+    "rates": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "suppliers": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "employees": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "locations": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "audit": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    },
+    "admin": {
+      "HR": false,
+      "REQUESTER": false,
+      "CENTRAL": false,
+      "CLINIC": false,
+      "FINANCE": false,
+      "ADMIN": true
+    }
+  },
+  "updatedAt": "2026-12-15T09:36:54.093Z",
+  "updatedBy": "System Default"
+}

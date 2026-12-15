@@ -1,8 +1,18 @@
 import { Request, Response } from 'express';
 import { MasterRepository } from '../repositories/masterRepository';
 import { LocationService } from '../services/locationService';
+import { RbacService } from '../services/rbacService';
 
 export class MastersController {
+  static async getRbacMatrix(req: Request, res: Response) {
+    try {
+      const rbac = RbacService.getMatrix();
+      return res.json(rbac);
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
   static async getLocations(req: Request, res: Response) {
     try {
       const locations = LocationService.listLocations(false);

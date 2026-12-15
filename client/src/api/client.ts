@@ -37,8 +37,12 @@ export const api = {
   getHealth: () => apiClient.get('/health'),
 
   // Auth
-  login: (data: { username: string; password: string }) => apiClient.post('/auth/login', data),
+  login: (data: { email?: string; username?: string; password: string }) => apiClient.post('/auth/login', data),
+  resetPassword: (data: { email?: string; username?: string; currentPassword: string; newPassword: string }) =>
+    apiClient.post('/auth/reset-password', data),
   me: () => apiClient.get('/auth/me'),
+  changePassword: (data: { currentPassword: string; newPassword: string }) =>
+    apiClient.post('/auth/change-password', data),
   switchRole: (targetRole: string, vendorId?: string) => apiClient.post('/auth/switch-role', { targetRole, vendorId }),
 
   // Dashboard
@@ -57,6 +61,7 @@ export const api = {
   // Master Data
   getDepartments: () => apiClient.get('/masters/departments'),
   getLocations: () => apiClient.get('/masters/locations'),
+  getRbacMatrix: () => apiClient.get('/masters/rbac'),
   getTests: () => apiClient.get('/masters/tests'),
   getClinics: () => apiClient.get('/masters/clinics'),
   getRates: () => apiClient.get('/masters/rates'),
@@ -140,9 +145,13 @@ export const api = {
     getOverview: () => apiClient.get('/admin/overview'),
     getUsers: () => apiClient.get('/admin/users'),
     createUser: (data: any) => apiClient.post('/admin/users', data),
+    bulkImportUsers: (users: any[]) => apiClient.post('/admin/users/bulk', { users }),
     updateUser: (id: string, data: any) => apiClient.patch(`/admin/users/${id}`, data),
+    resetUserPassword: (id: string, newPassword: string) =>
+      apiClient.post(`/admin/users/${id}/reset-password`, { newPassword }),
     deleteUser: (id: string) => apiClient.delete(`/admin/users/${id}`),
     createClinic: (data: any) => apiClient.post('/admin/clinics', data),
+    bulkImportClinics: (clinics: any[]) => apiClient.post('/admin/clinics/bulk', { clinics }),
     updateClinic: (id: string, data: any) => apiClient.patch(`/admin/clinics/${id}`, data),
     deleteClinic: (id: string) => apiClient.delete(`/admin/clinics/${id}`),
     createContract: (data: any) => apiClient.post('/admin/contracts', data),
@@ -161,6 +170,10 @@ export const api = {
     createEmployee: (data: any) => apiClient.post('/admin/employees', data),
     updateEmployee: (id: string, data: any) => apiClient.patch(`/admin/employees/${id}`, data),
     deleteEmployee: (id: string) => apiClient.delete(`/admin/employees/${id}`),
-    bulkImportEmployees: (employees: any[]) => apiClient.post('/admin/employees/bulk', { employees })
+    bulkImportEmployees: (employees: any[]) => apiClient.post('/admin/employees/bulk', { employees }),
+    getRbacMatrix: () => apiClient.get('/admin/rbac'),
+    updateRbacMatrix: (matrix: Record<string, Record<string, boolean>>) =>
+      apiClient.put('/admin/rbac', { matrix }),
+    resetRbacMatrix: () => apiClient.post('/admin/rbac/reset')
   }
 };
