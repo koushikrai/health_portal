@@ -187,18 +187,18 @@ class SlotsController {
             if (isNaN(slotsCount) || slotsCount <= 0) {
                 return res.status(400).json({ error: 'Valid positive number of slots required' });
             }
-            // Generate next SR ID (e.g. SR-1008)
+            // Generate next MR ID (e.g. MR-1008) — unified MR-(Number) prefix across pre-booked slots
             const existingSr = await slotRepository_1.SlotRepository.listAllIds();
             let maxSeq = 1007;
             existingSr.forEach(item => {
-                const match = item.id.match(/^SR-(\d+)$/);
+                const match = item.id.match(/^(?:SR|MR)-(\d+)$/);
                 if (match) {
                     const num = parseInt(match[1], 10);
                     if (num > maxSeq)
                         maxSeq = num;
                 }
             });
-            const nextId = `SR-${maxSeq + 1}`;
+            const nextId = `MR-${maxSeq + 1}`;
             // Resolve test title if not provided
             let effectiveTitle = title;
             if (!effectiveTitle && testId) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { api } from '../api/client';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 
 interface DashboardViewProps {
   onNavigateToTab?: (tab: string) => void;
@@ -88,41 +89,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab, u
             <option>Year to Date</option>
           </select>
 
-          <select
-            aria-label="Department"
-            value={selectedDept}
-            onChange={(e) => setSelectedDept(e.target.value)}
-            className="border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs font-medium"
-          >
-            <option>All departments</option>
-            {exec?.topDepartments?.map((d: any) => (
-              <option key={d.name} value={d.name}>{d.name}</option>
-            ))}
-          </select>
+          <div className="w-48">
+            <SearchableSelect
+              ariaLabel="Department"
+              value={selectedDept}
+              onChange={setSelectedDept}
+              searchPlaceholder="Search department..."
+              options={[
+                { value: 'All departments', label: 'All departments' },
+                ...(exec?.topDepartments || []).map((d: any) => ({ value: d.name, label: d.name }))
+              ]}
+              className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-medium"
+            />
+          </div>
 
-          <select
-            aria-label="Clinic"
-            value={selectedClinic}
-            onChange={(e) => setSelectedClinic(e.target.value)}
-            className="border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs font-medium"
-          >
-            <option>All clinics</option>
-            {exec?.clinicPerformance?.map((c: any) => (
-              <option key={c.code} value={c.name}>{c.name}</option>
-            ))}
-          </select>
+          <div className="w-48">
+            <SearchableSelect
+              ariaLabel="Clinic"
+              value={selectedClinic}
+              onChange={setSelectedClinic}
+              searchPlaceholder="Search clinic..."
+              options={[
+                { value: 'All clinics', label: 'All clinics' },
+                ...(exec?.clinicPerformance || []).map((c: any) => ({ value: c.name, label: c.name }))
+              ]}
+              className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-medium"
+            />
+          </div>
 
-          <select
-            aria-label="Test type"
-            value={selectedTestType}
-            onChange={(e) => setSelectedTestType(e.target.value)}
-            className="border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs font-medium"
-          >
-            <option>All test types</option>
-            {metrics?.protocolPackages?.map((p: any) => (
-              <option key={p.id} value={p.name}>{p.name}</option>
-            ))}
-          </select>
+          <div className="w-52">
+            <SearchableSelect
+              ariaLabel="Test type"
+              value={selectedTestType}
+              onChange={setSelectedTestType}
+              searchPlaceholder="Search test type..."
+              options={[
+                { value: 'All test types', label: 'All test types' },
+                ...(metrics?.protocolPackages || []).map((p: any) => ({ value: p.name, label: p.name }))
+              ]}
+              className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-medium"
+            />
+          </div>
         </div>
       </div>
 

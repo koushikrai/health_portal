@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
 
@@ -879,18 +880,19 @@ export const ReportUpdatesView: React.FC = () => {
               <option value="CONDITIONAL">Restricted</option>
               <option value="UNFIT">Unfit</option>
             </select>
-            <select
+            <SearchableSelect
               value={empBatchFilter}
-              onChange={(e) => setEmpBatchFilter(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-secondary cursor-pointer"
-            >
-              <option value="ALL">All Batches ({batches.length})</option>
-              {batches.map((b) => (
-                <option key={b.batchId} value={b.batchId}>
-                  {b.batchId} — {b.testName} ({b.completed}/{b.total})
-                </option>
-              ))}
-            </select>
+              onChange={setEmpBatchFilter}
+              searchPlaceholder="Search batch ID or test..."
+              options={[
+                { value: 'ALL', label: `All Batches (${batches.length})` },
+                ...batches.map((b) => ({
+                  value: b.batchId,
+                  label: `${b.batchId} — ${b.testName} (${b.completed}/${b.total})`
+                }))
+              ]}
+              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-secondary"
+            />
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">

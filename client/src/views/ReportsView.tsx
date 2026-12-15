@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api/client';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
 
@@ -365,36 +366,38 @@ export const ReportsView: React.FC<ReportsViewProps> = () => {
               </div>
 
               {/* All Batches select dropdown */}
-              <select
-                value={selectedBatch}
-                onChange={(e) => {
-                  const bId = e.target.value;
-                  setSelectedBatch(bId);
-                  loadClearanceData(bId);
-                }}
-                className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-700 font-semibold focus:outline-none focus:border-secondary cursor-pointer shadow-2xs"
-              >
-                <option value="ALL">All batches &#8597;</option>
-                {batches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.id} &bull; {b.name} ({b.totalEmployees} staff)
-                  </option>
-                ))}
-              </select>
+              <div className="w-56">
+                <SearchableSelect
+                  value={selectedBatch}
+                  onChange={(bId) => {
+                    setSelectedBatch(bId);
+                    loadClearanceData(bId);
+                  }}
+                  searchPlaceholder="Search batch ID or name..."
+                  options={[
+                    { value: 'ALL', label: 'All batches' },
+                    ...batches.map((b) => ({
+                      value: b.id,
+                      label: `${b.id} • ${b.name} (${b.totalEmployees} staff)`
+                    }))
+                  ]}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-700 font-semibold focus:outline-none focus:border-secondary shadow-2xs"
+                />
+              </div>
 
               {/* All departments select */}
-              <select
-                value={selectedDept}
-                onChange={(e) => setSelectedDept(e.target.value)}
-                className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-700 font-semibold focus:outline-none focus:border-secondary cursor-pointer shadow-2xs"
-              >
-                <option value="ALL">All departments &#8597;</option>
-                {departments.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
+              <div className="w-48">
+                <SearchableSelect
+                  value={selectedDept}
+                  onChange={setSelectedDept}
+                  searchPlaceholder="Search department..."
+                  options={[
+                    { value: 'ALL', label: 'All departments' },
+                    ...departments.map((d) => ({ value: d, label: d }))
+                  ]}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-700 font-semibold focus:outline-none focus:border-secondary shadow-2xs"
+                />
+              </div>
 
               {/* All statuses select */}
               <select

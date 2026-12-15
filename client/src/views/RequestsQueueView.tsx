@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
 import { SlotWorkforcePanel } from '../components/slots/SlotAssignmentModal';
@@ -105,27 +106,21 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
   const [slotSearch, setSlotSearch] = useState<string>('');
   const [slotStatusFilter, setSlotStatusFilter] = useState<'ALL' | 'PENDING' | 'FULL'>('ALL');
 
+  // Redirect legacy /requests?mode=slots links straight to the Slot Allocation Queue page
   useEffect(() => {
     const modeParam = searchParams.get('mode') || searchParams.get('tab');
     const slotParam = searchParams.get('slotId');
-    if (modeParam === 'slots') setRequestMode('slots');
-    else if (modeParam === 'standard') setRequestMode('standard');
-    if (slotParam) setSelectedSlotId(slotParam);
-  }, [searchParams]);
-
-  const handleSwitchRequestMode = (mode: 'standard' | 'slots') => {
-    setRequestMode(mode);
-    const nextParams: Record<string, string> = { mode };
-    if (mode === 'slots' && (selectedSlotId || slotQueue[0]?.id)) {
-      nextParams.slotId = selectedSlotId || slotQueue[0].id;
+    if (modeParam === 'slots') {
+      navigate(`/slots?tab=slot-requested${slotParam ? `&slotId=${encodeURIComponent(slotParam)}` : ''}`, { replace: true });
     }
-    setSearchParams(nextParams, { replace: true });
-  };
+  }, [searchParams, navigate]);
 
-  // Navigation & Filter State
+  // Navigation & Unified Request Tracking Filter State (Date, Department, Request No.)
   const [selectedPlant, setSelectedPlant] = useState<'ALL' | 'YANPET' | 'SABIC' | 'SADARA'>('ALL');
   const [selectedBatchId, setSelectedBatchId] = useState<string>('');
   const [batchSearch, setBatchSearch] = useState<string>('');
+  const [batchDeptFilter, setBatchDeptFilter] = useState<string>('ALL');
+  const [batchDateFilter, setBatchDateFilter] = useState<string>('');
 
   // Table Filter & Sorting State
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'UNASSIGNED' | 'ASSIGNED' | 'EXPIRING' | 'WAITING' | 'SUBMITTED' | 'CANCELLED'>('ALL');
@@ -271,21 +266,10 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
       }
     ];
 
-    // Helper: identify requests originating from Slot Bookings (handled in the dedicated Booked Slots toggle)
-    const isSlotBasedRequest = (r: any) => {
-      if (r.id?.startsWith('SR-')) return true;
-      if (r.note) {
-        try {
-          const meta = typeof r.note === 'string' ? JSON.parse(r.note) : r.note;
-          if (meta?.slotRequestId) return true;
-        } catch (_) {}
-      }
-      return false;
-    };
+    // Unified requests: include BOTH general/bulk requests AND slot-allocated/assigned requests
+    const standardRequests = requests;
 
-    const standardRequests = requests.filter(r => !isSlotBasedRequest(r));
-
-    // Dynamically include any custom bulk upload batches (excluding SR- slot requests)
+    // Dynamically include all bulk upload batches (MR- / BULK-) and slot-allocated batches (MR- / SR-)
     const dynamicConfigs: any[] = [];
     const knownIds = new Set(batchConfigs.map(c => c.id));
     standardRequests.forEach(r => {
@@ -294,11 +278,20 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
       if (r.note) {
         try { meta = typeof r.note === 'string' ? JSON.parse(r.note) : r.note; } catch (_) {}
       }
+      const isSlotBatch = Boolean(meta?.slotRequestId || r.id.startsWith('SR-'));
       if (meta?.batchId && !knownIds.has(meta.batchId)) {
         bId = meta.batchId;
+      } else if (meta?.slotRequestId && !knownIds.has(meta.slotRequestId)) {
+        bId = meta.slotRequestId;
+      } else if (r.id.startsWith('MR-')) {
+        const autoId = r.id.split('-').slice(0, 2).join('-');
+        if (!knownIds.has(autoId)) bId = autoId;
       } else if (r.id.startsWith('BULK-')) {
         const parts = r.id.split('-');
         const autoId = parts.slice(0, 3).join('-');
+        if (!knownIds.has(autoId)) bId = autoId;
+      } else if (r.id.startsWith('SR-')) {
+        const autoId = r.id.split('-').slice(0, 2).join('-');
         if (!knownIds.has(autoId)) bId = autoId;
       }
       if (bId && !knownIds.has(bId)) {
@@ -311,12 +304,14 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
 
         dynamicConfigs.push({
           id: bId,
-          title: meta?.batchName || `Bulk Batch ${bId}`,
+          title: meta?.slotTitle || meta?.batchName || r.test?.name || `Medical Batch ${bId}`,
           plant: plantStr,
           plantCategory,
           requestedDate: r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Today',
-          protocolType: meta?.fileName ? `Upload: ${meta.fileName}` : 'Bulk Roster Intake',
-          subStatus: 'Batch Intake',
+          protocolType: isSlotBatch
+            ? 'Slot Allocated'
+            : (meta?.fileName ? `Upload: ${meta.fileName}` : 'Bulk Roster Intake'),
+          subStatus: isSlotBatch ? 'Slot Allocation' : 'Batch Intake',
           isOverdue: false
         });
       }
@@ -535,21 +530,46 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
     });
   }, [singleRequests, singleSearch]);
 
-  // Filter Batches by Plant Selector and Search
+  // Unique Departments across all unified clearance batches (for Department filter)
+  const batchDepartments = useMemo(() => {
+    const set = new Set<string>();
+    batches.forEach((b) => {
+      b.employees.forEach((e) => {
+        if (e.dept) set.add(e.dept);
+      });
+    });
+    return Array.from(set).sort();
+  }, [batches]);
+
+  // Filter Batches by Plant, Request No./Search, Department, and Date
   const filteredBatches = useMemo(() => {
     return batches.filter(b => {
       if (selectedPlant !== 'ALL' && b.plantCategory !== selectedPlant) return false;
+      if (batchDeptFilter !== 'ALL') {
+        const hasDept = b.employees.some(e => e.dept === batchDeptFilter) ||
+          b.plant.toLowerCase().includes(batchDeptFilter.toLowerCase());
+        if (!hasDept) return false;
+      }
+      if (batchDateFilter) {
+        const matchesDate = b.employees.some(e => {
+          const created = e.rawRequest?.createdAt;
+          return created ? new Date(created).toISOString().slice(0, 10) === batchDateFilter : false;
+        });
+        if (!matchesDate) return false;
+      }
       if (batchSearch.trim()) {
         const q = batchSearch.toLowerCase().trim();
         return (
           b.id.toLowerCase().includes(q) ||
           b.title.toLowerCase().includes(q) ||
-          b.plant.toLowerCase().includes(q)
+          b.plant.toLowerCase().includes(q) ||
+          b.protocolType.toLowerCase().includes(q) ||
+          b.employees.some(e => e.empNo.toLowerCase().includes(q) || e.name.toLowerCase().includes(q))
         );
       }
       return true;
     });
-  }, [batches, selectedPlant, batchSearch]);
+  }, [batches, selectedPlant, batchSearch, batchDeptFilter, batchDateFilter]);
 
   // Active Selected Batch (defaults to newest matching batch on top)
   const activeBatch = useMemo(() => {
@@ -1096,9 +1116,7 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
               Medical clearance requests
             </h1>
             <div className="text-xs text-[#5A6472] mt-0.5">
-              {requestMode === 'standard'
-                ? 'Review normally requested batches & individuals, then assign employees to a clinic'
-                : 'Assign employees into clinic quotas pre-booked via the Medical Slot Portal'}
+              Unified medical certificate request tracking across general, bulk, and slot-allocated clearance requests
             </div>
           </div>
 
@@ -1126,146 +1144,123 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
           </div>
         </div>
 
-        {/* Request Type Toggle: Standard Requests vs Booked Slots & Workforce */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-[#DDE3E9] shadow-2xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleSwitchRequestMode('standard')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                requestMode === 'standard'
-                  ? 'bg-[#0A0F1D] text-white shadow-sm'
-                  : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[18px]">assignment</span>
-              <span>Standard Requests (Normally Requested)</span>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                requestMode === 'standard'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-amber-100 text-amber-800'
-              }`}>
-                {telemetry.pendingTotal} Pending / {telemetry.activeBatches} Batches
+        {/* Unified Medical Certificate Request Tracking Filter Bar (Request No., Department, Date) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-white p-3.5 rounded-2xl border border-[#DDE3E9] shadow-2xs items-end">
+          <div className="lg:col-span-5">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Request No. / Batch / Employee
+            </label>
+            <div className="relative">
+              <span className="material-symbols-outlined text-[17px] text-slate-400 absolute left-3 top-1/2 -translate-y-1/2">
+                search
               </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSwitchRequestMode('slots')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                requestMode === 'slots'
-                  ? 'bg-secondary text-white shadow-sm'
-                  : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200/70'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[18px]">group_add</span>
-              <span>Slot Requested (Booked Slots &amp; Workforce)</span>
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                requestMode === 'slots'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-orange-100 text-orange-800'
-              }`}>
-                {slotTelemetry.vacantSlots} Vacant / {slotTelemetry.totalSlotRequests} Slots
-              </span>
-            </button>
+              <input
+                type="text"
+                value={batchSearch}
+                onChange={(e) => setBatchSearch(e.target.value)}
+                placeholder="Search Request No. (e.g. MR-1025), title, SAP ID..."
+                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:border-secondary focus:bg-white"
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 px-2">
-            {requestMode === 'slots' && (
+          <div className="lg:col-span-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Department
+            </label>
+            <SearchableSelect
+              value={batchDeptFilter}
+              onChange={setBatchDeptFilter}
+              searchPlaceholder="Search department..."
+              options={[
+                { value: 'ALL', label: `All Departments (${batchDepartments.length})` },
+                ...batchDepartments.map((d) => ({ value: d, label: d }))
+              ]}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary"
+            />
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Request Date
+            </label>
+            <input
+              type="date"
+              value={batchDateFilter}
+              onChange={(e) => setBatchDateFilter(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
+            />
+          </div>
+
+          <div className="lg:col-span-2 flex items-center justify-end gap-2">
+            {(batchSearch || batchDeptFilter !== 'ALL' || batchDateFilter || selectedPlant !== 'ALL') && (
               <button
                 type="button"
-                onClick={() => navigate('/slots')}
-                className="text-xs font-bold text-secondary hover:underline flex items-center gap-1 cursor-pointer"
+                onClick={() => {
+                  setBatchSearch('');
+                  setBatchDeptFilter('ALL');
+                  setBatchDateFilter('');
+                  setSelectedPlant('ALL');
+                }}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <span className="material-symbols-outlined text-[16px]">calendar_add_on</span>
-                <span>Pre-Book / Split Clinics in Slot Portal</span>
+                Reset
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => navigate('/slots?tab=slot-requested')}
+              className="px-3 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-secondary border border-orange-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
+              title="Manage slot allocations & workforce in Slot Allocation Queue"
+            >
+              <span className="material-symbols-outlined text-[15px]">calendar_month</span>
+              <span>Slot Queue</span>
+            </button>
           </div>
         </div>
       </div>
 
       {/* 2. 4 TOP KPI SUMMARY CARDS */}
-      {requestMode === 'standard' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          {/* Card 1: Active batches */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Active batches</div>
-            <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
-              {telemetry.activeBatches}
-            </div>
-            <div className="text-xs text-[#5A6472]">Yanpet, Sadara, SABIC</div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        {/* Card 1: Active batches */}
+        <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
+          <div className="text-xs text-[#5A6472] font-medium">Active batches</div>
+          <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
+            {telemetry.activeBatches}
           </div>
-
-          {/* Card 2: Employees requested */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Employees requested</div>
-            <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
-              {telemetry.totalEmployees}
-            </div>
-            <div className="text-xs text-[#5A6472]">across {telemetry.departmentsCount} departments</div>
-          </div>
-
-          {/* Card 3: Assigned */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Assigned</div>
-            <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
-              {telemetry.assignedTotal} <span className="text-sm font-semibold text-[#5A6472]">({telemetry.assignedPercent}%)</span>
-            </div>
-            <div className="text-xs text-[#5A6472]">dispatched to clinics</div>
-          </div>
-
-          {/* Card 4: Pending assignment */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Pending assignment</div>
-            <div className="text-[28px] font-bold text-[#B45309] my-1 leading-tight tracking-tight">
-              {telemetry.pendingTotal}
-            </div>
-            <div className="text-xs text-[#5A6472]">awaiting clinic selection</div>
-          </div>
+          <div className="text-xs text-[#5A6472]">General, bulk &amp; slot-allocated</div>
         </div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          {/* Card 1: Pre-booked slot requests */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Booked Slot Requests</div>
-            <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
-              {slotTelemetry.totalSlotRequests}
-            </div>
-            <div className="text-xs text-[#5A6472]">Active SR reservations</div>
-          </div>
 
-          {/* Card 2: Total quota slots */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Pre-Booked Quota Capacity</div>
-            <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
-              {slotTelemetry.totalQuotaSlots}
-            </div>
-            <div className="text-xs text-[#5A6472]">{slotTelemetry.totalAllocatedToClinics} split across clinics</div>
+        {/* Card 2: Employees requested */}
+        <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
+          <div className="text-xs text-[#5A6472] font-medium">Employees requested</div>
+          <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
+            {telemetry.totalEmployees}
           </div>
-
-          {/* Card 3: Workforce Assigned */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Workforce Assigned</div>
-            <div className="text-[28px] font-bold text-emerald-700 my-1 leading-tight tracking-tight">
-              {slotTelemetry.totalWorkforceAssigned} <span className="text-sm font-semibold text-[#5A6472]">({slotTelemetry.assignedPercent}%)</span>
-            </div>
-            <div className="text-xs text-[#5A6472]">dispatched to booked clinic slots</div>
-          </div>
-
-          {/* Card 4: Remaining Vacant Slots */}
-          <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
-            <div className="text-xs text-[#5A6472] font-medium">Vacant Slots Remaining</div>
-            <div className="text-[28px] font-bold text-[#B45309] my-1 leading-tight tracking-tight">
-              {slotTelemetry.vacantSlots}
-            </div>
-            <div className="text-xs text-[#5A6472]">ready for employee assignment</div>
-          </div>
+          <div className="text-xs text-[#5A6472]">across {telemetry.departmentsCount} departments</div>
         </div>
-      )}
 
-      {/* 3A. STANDARD REQUESTS — CLICK & OPEN FULL-WIDTH VIEW (No Left Sidebar Block) */}
-      {requestMode === 'standard' && !selectedBatchId && (
+        {/* Card 3: Assigned */}
+        <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
+          <div className="text-xs text-[#5A6472] font-medium">Assigned</div>
+          <div className="text-[28px] font-bold text-[#1B2430] my-1 leading-tight tracking-tight">
+            {telemetry.assignedTotal} <span className="text-sm font-semibold text-[#5A6472]">({telemetry.assignedPercent}%)</span>
+          </div>
+          <div className="text-xs text-[#5A6472]">dispatched to clinics</div>
+        </div>
+
+        {/* Card 4: Pending assignment */}
+        <div className="bg-white border border-[#DDE3E9] rounded-xl p-5 shadow-2xs">
+          <div className="text-xs text-[#5A6472] font-medium">Pending assignment</div>
+          <div className="text-[28px] font-bold text-[#B45309] my-1 leading-tight tracking-tight">
+            {telemetry.pendingTotal}
+          </div>
+          <div className="text-xs text-[#5A6472]">awaiting clinic selection</div>
+        </div>
+      </div>
+
+      {/* 3A. UNIFIED CLEARANCE REQUESTS — CLICK & OPEN FULL-WIDTH VIEW */}
+      {!selectedBatchId && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-4 w-full">
           {/* Header & Search */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
@@ -1403,7 +1398,7 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
       )}
 
       {/* 3B. SELECTED BATCH FULL-WIDTH DISPATCH WORKSPACE */}
-      {requestMode === 'standard' && selectedBatchId && activeBatch && (
+      {selectedBatchId && activeBatch && (
       <div className="w-full space-y-3">
         <div>
           <button
@@ -1499,18 +1494,16 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="font-medium text-slate-600">Medical center:</span>
-                <select
-                  value={selectedClinicId}
-                  onChange={(e) => setSelectedClinicId(e.target.value)}
-                  className="px-3 py-1 bg-white border border-slate-300 rounded-lg font-semibold text-slate-800 focus:outline-none focus:border-secondary cursor-pointer"
-                >
-                  {clinicList.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <span className="font-medium text-slate-600 shrink-0">Medical center:</span>
+                <div className="w-60">
+                  <SearchableSelect
+                    value={selectedClinicId}
+                    onChange={setSelectedClinicId}
+                    searchPlaceholder="Search medical center..."
+                    options={clinicList.map((c) => ({ value: c.id, label: c.name }))}
+                    className="w-full px-3 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1692,21 +1685,22 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
                 {/* Medical Center / Clinic Filter Dropdown */}
                 <div className="flex items-center gap-1.5">
                   <span className="material-symbols-outlined text-[16px] text-slate-400">local_hospital</span>
-                  <select
-                    value={clinicFilter}
-                    onChange={(e) => { setClinicFilter(e.target.value); setCurrentPage(1); }}
-                    className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary cursor-pointer"
-                  >
-                    <option value="ALL">All Medical Centers ({filterCounts.total})</option>
-                    <option value="UNASSIGNED">Unassigned Only ({filterCounts.unassigned})</option>
-                    <optgroup label="Assigned Clinics">
-                      {clinicList.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.code}) — {filterCounts.clinicCounts[c.id] || 0}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
+                  <div className="w-60">
+                    <SearchableSelect
+                      value={clinicFilter}
+                      onChange={(val) => { setClinicFilter(val); setCurrentPage(1); }}
+                      searchPlaceholder="Search medical center..."
+                      options={[
+                        { value: 'ALL', label: `All Medical Centers (${filterCounts.total})` },
+                        { value: 'UNASSIGNED', label: `Unassigned Only (${filterCounts.unassigned})` },
+                        ...clinicList.map((c) => ({
+                          value: c.id,
+                          label: `${c.name} (${c.code}) — ${filterCounts.clinicCounts[c.id] || 0}`
+                        }))
+                      ]}
+                      className="w-full px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary"
+                    />
+                  </div>
                 </div>
 
                 {/* Instant Candidate Search */}
@@ -2215,208 +2209,28 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
       </div>
       )}
 
-      {requestMode === 'standard' && !activeBatch && (
+      {!activeBatch && (
         <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center shadow-sm">
           <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
             <span className="material-symbols-outlined text-[26px]">inbox</span>
           </div>
-          <h3 className="font-display font-bold text-slate-900 text-base">No Standard Request Batches Found</h3>
+          <h3 className="font-display font-bold text-slate-900 text-base">No Clearance Request Batches Found</h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5">
-            All normally requested items are cleared or filtered out. Switch to <span className="font-semibold text-indigo-700">Slot Requested</span> to assign employees to booked clinic slots, or adjust the plant filter above.
+            No clearance batches match your active Request No., Department, or Date filter. Reset filters or allocate slots in the Slot Allocation Queue.
           </p>
           <div className="mt-4 flex items-center justify-center gap-2">
             <button
               type="button"
-              onClick={() => handleSwitchRequestMode('slots')}
-              className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition-colors cursor-pointer"
+              onClick={() => {
+                setBatchSearch('');
+                setBatchDeptFilter('ALL');
+                setBatchDateFilter('');
+                setSelectedPlant('ALL');
+              }}
+              className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary/90 transition-colors cursor-pointer"
             >
-              Open Slot Requested Queue
+              Reset Filters
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* SLOT REQUESTED MODE: BOOKED SLOTS & WORKFORCE ASSIGNMENT */}
-      {requestMode === 'slots' && (
-        <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
-          {/* Left Panel: Booked Slot Quotas List */}
-          <div className="w-full lg:w-[310px] xl:w-[330px] shrink-0 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-            <div className="p-4 border-b border-slate-100 bg-slate-50/70 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display font-extrabold text-sm text-slate-900">
-                    Booked Slot Quotas ({filteredSlotQueue.length})
-                  </h2>
-                  <p className="text-[11px] text-slate-500">Select a slot quota to assign employees</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/slots')}
-                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold hover:bg-indigo-100 transition-colors shrink-0 cursor-pointer"
-                >
-                  + Pre-Book Slot
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200">
-                {[
-                  { id: 'ALL', label: 'All' },
-                  { id: 'PENDING', label: 'Needs Workforce' },
-                  { id: 'FULL', label: 'Completed' }
-                ].map(pill => (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => setSlotStatusFilter(pill.id as 'ALL' | 'PENDING' | 'FULL')}
-                    className={`flex-1 py-1 px-2 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
-                      slotStatusFilter === pill.id
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="relative">
-                <span className="material-symbols-outlined text-[16px] text-slate-400 absolute left-3 top-1/2 -translate-y-1/2">search</span>
-                <input
-                  type="text"
-                  value={slotSearch}
-                  onChange={e => setSlotSearch(e.target.value)}
-                  placeholder="Search SR ID, protocol, clinic..."
-                  className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
-                />
-              </div>
-            </div>
-
-            <div ref={slotListScrollRef} className="divide-y divide-slate-100 max-h-[680px] overflow-y-auto">
-              {filteredSlotQueue.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500 space-y-2">
-                  <p className="font-semibold text-slate-700">No booked slot quotas match this filter.</p>
-                  <p>Pre-book and split slots across clinics in the Slot Portal first.</p>
-                </div>
-              ) : (
-                <>
-                  {slotListSlice.visibleItems.map((s: any) => {
-                  const isSelected = activeSlotItem?.id === s.id;
-                  const pct = s.requestedSlots > 0 ? Math.min(100, Math.round((s.assignedSlots / s.requestedSlots) * 100)) : 0;
-                  const hasSplit = Array.isArray(s.activeAllocations) && s.activeAllocations.length > 0;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => setSelectedSlotId(s.id)}
-                      className={`w-full text-left p-3.5 transition-all cursor-pointer border-l-4 ${
-                        isSelected
-                          ? 'bg-indigo-50/70 border-l-indigo-600'
-                          : 'bg-white hover:bg-slate-50 border-l-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-mono text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded">
-                          {s.id}
-                        </span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          s.remainingSlots === 0 && s.allocatedSlots > 0
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : hasSplit
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-rose-100 text-rose-700'
-                        }`}>
-                          {!hasSplit
-                            ? 'Needs Clinic Split'
-                            : s.remainingSlots === 0
-                              ? 'Fully Assigned'
-                              : `${s.remainingSlots} Unassigned`}
-                        </span>
-                      </div>
-
-                      <div className="font-bold text-xs text-slate-900 line-clamp-1">{s.title}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                        <span>{s.plant || 'General'}</span>
-                        <span>&bull;</span>
-                        <span>{s.department}</span>
-                        {s.needByDate && (
-                          <>
-                            <span>&bull;</span>
-                            <span>Due {s.needByDate}</span>
-                          </>
-                        )}
-                      </div>
-
-                      {hasSplit && (
-                        <div className="flex flex-wrap gap-1 mt-2">
-                          {s.activeAllocations.map((c: any) => (
-                            <span
-                              key={c.vendorId}
-                              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200"
-                            >
-                              {c.vendorCode}: {c.assignedSlots}/{c.allocatedSlots}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="mt-2.5 space-y-1">
-                        <div className="flex justify-between text-[10px] font-semibold text-slate-600">
-                          <span>Workforce Assigned</span>
-                          <span>{s.assignedSlots} / {s.requestedSlots}</span>
-                        </div>
-                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              pct >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-                  <InfiniteScrollSentinel
-                    hasMore={slotListSlice.hasMore}
-                    onLoadMore={slotListSlice.loadMore}
-                    visibleCount={slotListSlice.visibleCount}
-                    totalCount={slotListSlice.totalCount}
-                    itemLabel="slots"
-                    scrollRootRef={slotListScrollRef}
-                  />
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Right Panel: Inline SlotWorkforcePanel */}
-          <div className="flex-1 min-w-0 w-full">
-            {activeSlotItem ? (
-              <SlotWorkforcePanel
-                slotId={activeSlotItem.id}
-                inline={true}
-                isActive={true}
-                onAssignmentUpdated={loadData}
-                onGoToSlotPortal={() => navigate('/slots')}
-              />
-            ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center shadow-sm">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-3">
-                  <span className="material-symbols-outlined text-[26px]">event_available</span>
-                </div>
-                <h3 className="font-display font-bold text-slate-900 text-base">No Booked Slot Quota Selected</h3>
-                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5">
-                  Pre-book bulk slots and split them evenly among clinics in the Slot Portal, then come here to assign employees to each clinic's reserved quota.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => navigate('/slots')}
-                  className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition-colors cursor-pointer"
-                >
-                  Go to Slot Portal
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}

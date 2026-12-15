@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { api } from '../api/client';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import { SlotAssignmentModal } from '../components/slots/SlotAssignmentModal';
 
 export const IntakeView: React.FC = () => {
@@ -63,6 +64,7 @@ export const IntakeView: React.FC = () => {
   const [bulkText, setBulkText] = useState('');
   const [bulkRows, setBulkRows] = useState<any[]>([]);
   const [bulkLocation, setBulkLocation] = useState<string>('');
+  const [bulkTestId, setBulkTestId] = useState<string>('5004955');
   const [bulkValidating, setBulkValidating] = useState(false);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkSubmitted, setBulkSubmitted] = useState(false);
@@ -311,35 +313,51 @@ export const IntakeView: React.FC = () => {
   // ==========================================
   // Excel File Parsing & Bulk Validation
   // ==========================================
-  const validateParsedRows = async (rawRows: Array<{ employeeNo: string; testIdOrName: string; needBy: string; rowNote: string }>) => {
+  const validateParsedRows = async (
+    rawRows: Array<{
+      employeeNo: string;
+      inputName?: string;
+      inputIqama?: string;
+      testIdOrName?: string;
+      needBy?: string;
+      rowNote: string;
+    }>
+  ) => {
     setBulkValidating(true);
     setUploadError('');
     const parsed: any[] = [];
 
     for (let i = 0; i < rawRows.length; i++) {
       const item = rawRows[i];
-      const { employeeNo, testIdOrName, needBy, rowNote } = item;
+      const { employeeNo, inputName, inputIqama, testIdOrName, needBy, rowNote } = item;
 
-      // Find matched test
-      const matchedTest = tests.find(t => 
-        t.id === testIdOrName || 
-        t.name.toLowerCase().includes(testIdOrName.toLowerCase())
-      ) || tests[0];
+      // Resolve selected Medical Test Package (from dropdown or optional test override)
+      const effectiveTestKey = testIdOrName || bulkTestId || '5004955';
+      const matchedTest =
+        tests.find(
+          (t) =>
+            t.id === effectiveTestKey ||
+            t.name.toLowerCase().includes(effectiveTestKey.toLowerCase())
+        ) || tests[0];
 
       let employee = null;
       let status = 'INVALID_EMP';
       let message = 'Employee not found in HR master';
 
-      if (employeeNo) {
+      const lookupKey = employeeNo || inputIqama || '';
+      if (lookupKey) {
         try {
-          const res = await api.searchEmployees(employeeNo);
+          let res = await api.searchEmployees(lookupKey);
+          if ((!res.data.employees || res.data.employees.length === 0) && inputIqama && inputIqama !== lookupKey) {
+            res = await api.searchEmployees(inputIqama);
+          }
           if (res.data.employees && res.data.employees.length > 0) {
             employee = res.data.employees[0];
             status = 'READY';
             message = 'Ready for submission';
 
             // Check eligibility
-            const eligRes = await api.checkEligibility(employee.id, matchedTest?.id || '5004959');
+            const eligRes = await api.checkEligibility(employee.id, matchedTest?.id || bulkTestId || '5004955');
             if (eligRes.data?.eligibility && !eligRes.data.eligibility.isEligible) {
               status = 'DUPLICATE_WARN';
               message = eligRes.data.eligibility.message;
@@ -354,9 +372,11 @@ export const IntakeView: React.FC = () => {
       parsed.push({
         id: i + 1,
         employeeNo,
+        inputName: inputName || '',
+        inputIqama: inputIqama || '',
         employee,
         test: matchedTest,
-        needBy,
+        needBy: needBy || '',
         note: rowNote,
         status,
         message
@@ -413,25 +433,32 @@ export const IntakeView: React.FC = () => {
         startIndex = 1;
       }
 
-      const rowObjects: Array<{ employeeNo: string; testIdOrName: string; needBy: string; rowNote: string }> = [];
+      const rowObjects: Array<{
+        employeeNo: string;
+        inputName: string;
+        inputIqama: string;
+        testIdOrName: string;
+        needBy: string;
+        rowNote: string;
+      }> = [];
       for (let i = startIndex; i < rawRows.length; i++) {
         const row = rawRows[i];
         if (!row || row.length === 0) continue;
 
         const employeeNo = String(row[0] || '').trim();
-        const testIdOrName = String(row[1] || '5004959').trim();
-        let needBy = String(row[2] || '').trim();
+        const inputName = String(row[1] || '').trim();
+        const inputIqama = String(row[2] || '').trim();
         const rowNote = String(row[3] || 'Excel roster batch upload').trim();
 
-        if (needBy) {
-          const d = new Date(needBy);
-          if (!isNaN(d.getTime())) {
-            needBy = d.toISOString().slice(0, 10);
-          }
-        }
-
-        if (employeeNo) {
-          rowObjects.push({ employeeNo, testIdOrName, needBy, rowNote });
+        if (employeeNo || inputIqama) {
+          rowObjects.push({
+            employeeNo,
+            inputName,
+            inputIqama,
+            testIdOrName: bulkTestId || '5004955',
+            needBy: '',
+            rowNote
+          });
         }
       }
 
@@ -441,7 +468,9 @@ export const IntakeView: React.FC = () => {
       }
 
       // Populate text representation for clipboard transparency
-      const textRepresentation = rowObjects.map(r => `${r.employeeNo}\t${r.testIdOrName}\t${r.needBy}\t${r.rowNote}`).join('\n');
+      const textRepresentation = rowObjects
+        .map((r) => `${r.employeeNo}\t${r.inputName}\t${r.inputIqama}\t${r.rowNote}`)
+        .join('\n');
       setBulkText(textRepresentation);
 
       // Trigger automatic validation
@@ -493,36 +522,36 @@ export const IntakeView: React.FC = () => {
   const handleDownloadTemplate = () => {
     const templateData = [
       {
-        'SAP ID / Iqama': '11000016',
-        'Test Code / Name': '5004955',
-        'Need-By (YYYY-MM-DD)': '2026-11-20',
-        'Purpose / Note': 'Sadara Turnaround Gate Pass'
+        'SAP ID': '11000016',
+        Name: 'Dasan Dewasam',
+        'Iqama / Passport': '2239993609',
+        Remark: 'Sadara Turnaround Gate Pass'
       },
       {
-        'SAP ID / Iqama': '11000012',
-        'Test Code / Name': '5004959',
-        'Need-By (YYYY-MM-DD)': '2026-11-15',
-        'Purpose / Note': 'SABIC Gate Pass Renewal'
+        'SAP ID': '11000012',
+        Name: 'Hamza Baglody',
+        'Iqama / Passport': '2271079853',
+        Remark: 'SABIC Gate Pass Renewal'
       },
       {
-        'SAP ID / Iqama': '11000017',
-        'Test Code / Name': '5004964',
-        'Need-By (YYYY-MM-DD)': '2026-11-25',
-        'Purpose / Note': 'PetroKemya Site Clearance'
+        'SAP ID': '11000017',
+        Name: 'Jayakrishnan Akkuthparambil',
+        'Iqama / Passport': '2396643369',
+        Remark: 'PetroKemya Site Clearance'
       },
       {
-        'SAP ID / Iqama': '11000008',
-        'Test Code / Name': '5004959',
-        'Need-By (YYYY-MM-DD)': '2026-11-10',
-        'Purpose / Note': 'Sulaiman Active Turnaround'
+        'SAP ID': '11000008',
+        Name: 'Abdul Aziz Sulaiman',
+        'Iqama / Passport': '2117017034',
+        Remark: 'Active Turnaround'
       }
     ];
 
     const ws = XLSX.utils.json_to_sheet(templateData);
     ws['!cols'] = [
-      { wch: 18 },
-      { wch: 22 },
-      { wch: 24 },
+      { wch: 16 },
+      { wch: 28 },
+      { wch: 20 },
       { wch: 35 }
     ];
     const wb = XLSX.utils.book_new();
@@ -543,12 +572,19 @@ export const IntakeView: React.FC = () => {
       if (!line) continue;
       const parts = line.split(/[\t,;]+/).map(p => p.trim());
       const employeeNo = parts[0] || '';
-      const testIdOrName = parts[1] || '5004959';
-      const needBy = parts[2] || '';
+      const inputName = parts[1] || '';
+      const inputIqama = parts[2] || '';
       const rowNote = parts[3] || 'Bulk roster upload';
 
-      if (employeeNo) {
-        rowObjects.push({ employeeNo, testIdOrName, needBy, rowNote });
+      if (employeeNo || inputIqama) {
+        rowObjects.push({
+          employeeNo,
+          inputName,
+          inputIqama,
+          testIdOrName: bulkTestId || '5004955',
+          needBy: '',
+          rowNote
+        });
       }
     }
 
@@ -571,13 +607,20 @@ export const IntakeView: React.FC = () => {
       setBulkSubmitting(true);
       const payload = validRows.map(r => ({
         employeeNo: r.employee ? r.employee.employeeNo : r.employeeNo,
+        name: r.employee ? r.employee.name : r.inputName,
+        iqamaId: r.employee ? r.employee.iqamaId : r.inputIqama,
         department: r.employee ? (r.employee.department || r.employee.division || 'PMTA') : 'PMTA',
-        testId: r.test ? r.test.id : '5004959',
+        testId: r.test ? r.test.id : (bulkTestId || '5004955'),
         needByDate: r.needBy || undefined,
         note: `[Location: ${bulkLocation}] ${r.note || 'Bulk roster upload'}`
       }));
 
-      const res = await api.bulkCreateRequests(payload);
+      const res = await api.bulkCreateRequests({
+        requests: payload,
+        batchName: customBatchName.trim() || undefined,
+        fileName: uploadedFileName || undefined,
+        plant: bulkLocation
+      });
       setBulkSubmitted(true);
       setBulkSuccess(`Successfully uploaded and queued ${res.data.count} medical clearance requests (${bulkLocation}) to Central Team!`);
       setBulkRows([]);
@@ -856,18 +899,20 @@ export const IntakeView: React.FC = () => {
                 <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="site-sel">
                   Site / complex *
                 </label>
-                <select
+                <SearchableSelect
                   id="site-sel"
                   value={clientSite}
-                  onChange={(e) => setClientSite(e.target.value)}
-                  className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs font-medium"
-                >
-                  <option value="Sadara Chemical Complex (Jubail)">Sadara Chemical Complex (Jubail)</option>
-                  <option value="SABIC Affiliates (Jubail/Yanbu)">SABIC Affiliates (Jubail / Yanbu)</option>
-                  <option value="Saudi Aramco (Ras Tanura/Berri)">Saudi Aramco (Ras Tanura / Berri)</option>
-                  <option value="PetroKemya Facilities">PetroKemya Petrochemical Plants</option>
-                  <option value="Royal Commission Jubail Projects">Royal Commission Industrial Projects</option>
-                </select>
+                  onChange={setClientSite}
+                  searchPlaceholder="Search site / complex..."
+                  options={[
+                    { value: 'Sadara Chemical Complex (Jubail)', label: 'Sadara Chemical Complex (Jubail)' },
+                    { value: 'SABIC Affiliates (Jubail/Yanbu)', label: 'SABIC Affiliates (Jubail / Yanbu)' },
+                    { value: 'Saudi Aramco (Ras Tanura/Berri)', label: 'Saudi Aramco (Ras Tanura / Berri)' },
+                    { value: 'PetroKemya Facilities', label: 'PetroKemya Petrochemical Plants' },
+                    { value: 'Royal Commission Jubail Projects', label: 'Royal Commission Industrial Projects' }
+                  ]}
+                  className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-medium"
+                />
               </div>
 
               <div>
@@ -908,19 +953,17 @@ export const IntakeView: React.FC = () => {
                 <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="ksa-loc-sel">
                   Location (KSA Region) *
                 </label>
-                <select
+                <SearchableSelect
                   id="ksa-loc-sel"
                   value={ksaLocation}
-                  onChange={(e) => setKsaLocation(e.target.value)}
-                  className={`w-full border bg-white rounded-lg px-3 py-2 text-[13px] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs font-semibold ${
+                  onChange={setKsaLocation}
+                  placeholder="Select KSA Location..."
+                  searchPlaceholder="Search KSA location..."
+                  options={availableLocations.map((loc) => ({ value: loc.name, label: loc.name }))}
+                  className={`w-full border bg-white rounded-lg px-3 py-2 text-[13px] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-semibold ${
                     !ksaLocation ? 'border-amber-300 text-slate-500' : 'border-[#C5CED7] text-[#1B2430]'
                   }`}
-                >
-                  <option value="">Select KSA Location...</option>
-                  {availableLocations.map((loc) => (
-                    <option key={loc.id} value={loc.name}>{loc.name}</option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
 
@@ -929,18 +972,17 @@ export const IntakeView: React.FC = () => {
               <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="pkg-sel">
                 Medical test package *
               </label>
-              <select
+              <SearchableSelect
                 id="pkg-sel"
                 value={selectedTestId}
-                onChange={(e) => handleTestChange(e.target.value)}
-                className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] font-semibold text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary cursor-pointer shadow-2xs"
-              >
-                {tests.map(t => (
-                  <option key={t.id} value={t.id}>
-                    {t.id} &mdash; {t.name} ({t.validityMonths > 0 ? `${t.validityMonths} months validity` : '12 months validity'})
-                  </option>
-                ))}
-              </select>
+                onChange={handleTestChange}
+                searchPlaceholder="Search medical test by code or name..."
+                options={tests.map((t) => ({
+                  value: t.id,
+                  label: `${t.id} — ${t.name} (${t.validityMonths > 0 ? `${t.validityMonths} months validity` : '12 months validity'})`
+                }))}
+                className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] font-semibold text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs"
+              />
               <div className="mt-1.5 text-xs text-[#5A6472] flex items-center justify-between flex-wrap gap-2">
                 <span>SAP material code: <strong className="font-mono text-[#1B2430]">{selectedTestObj?.id || selectedTestId}</strong></span>
                 <span>Accredited clinics: <strong className="text-[#1B2430]">{selectedTestObj?.ratedClinics || 'BAK, GAMC'}</strong></span>
@@ -1112,8 +1154,8 @@ export const IntakeView: React.FC = () => {
               </div>
             )}
 
-            {/* Custom Batch Title & Plant Selection */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+            {/* Custom Batch Title, KSA Location & Medical Test Package */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Bulk Batch / Campaign Name (Optional)
@@ -1128,19 +1170,39 @@ export const IntakeView: React.FC = () => {
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Industrial Facility / Site
+                  Location (KSA Region) *
                 </label>
-                <select
-                  value={clientSite}
-                  onChange={(e) => setClientSite(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-secondary transition-all"
-                >
-                  <option value="Yanpet Petrochemical (Yanbu)">Yanpet Petrochemical (Yanbu)</option>
-                  <option value="Sadara Complex (Jubail)">Sadara Complex (Jubail)</option>
-                  <option value="SABIC Jubail Site">SABIC Jubail Site</option>
-                  <option value="Aramco Ras Tanura">Aramco Ras Tanura</option>
-                  <option value="Main Complex Logistics">Main Complex Logistics</option>
-                </select>
+                <SearchableSelect
+                  value={bulkLocation}
+                  onChange={setBulkLocation}
+                  placeholder="Select KSA Location (Eastern / Western)..."
+                  searchPlaceholder="Search KSA location..."
+                  options={availableLocations.map((loc) => ({ value: loc.name, label: loc.name }))}
+                  className={`w-full border rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-secondary transition-all ${
+                    !bulkLocation ? 'bg-amber-50/40 border-amber-300 text-slate-500' : 'bg-slate-50 border-slate-200 text-slate-900'
+                  }`}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Medical Test Package *
+                </label>
+                <SearchableSelect
+                  value={bulkTestId}
+                  onChange={(nextTestId) => {
+                    setBulkTestId(nextTestId);
+                    const matched = tests.find(t => t.id === nextTestId);
+                    if (matched && bulkRows.length > 0) {
+                      setBulkRows(prev => prev.map(row => ({ ...row, test: matched })));
+                    }
+                  }}
+                  searchPlaceholder="Search medical test by code or name..."
+                  options={tests.map((t) => ({
+                    value: t.id,
+                    label: `${t.id} — ${t.name} (${t.validityMonths > 0 ? `${t.validityMonths}m validity` : 'One-off'})`
+                  }))}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-secondary transition-all"
+                />
               </div>
             </div>
 
@@ -1180,10 +1242,10 @@ export const IntakeView: React.FC = () => {
                 <span className="text-[11px] text-slate-400">Header row is detected and skipped automatically</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px] text-slate-600">
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">1. SAP ID / Iqama</span>
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">2. Test Code / Name</span>
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">3. Need-By (YYYY-MM-DD)</span>
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">4. Purpose / Note</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">1. SAP ID</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">2. Name</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">3. Iqama / Passport</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">4. Remark</span>
               </div>
             </div>
 
@@ -1274,7 +1336,7 @@ export const IntakeView: React.FC = () => {
                   rows={5}
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
-                  placeholder="Paste rows here from Excel... (e.g. 11000016 [TAB] 5004955 [TAB] 2026-11-20 [TAB] Turnaround)"
+                  placeholder="Paste rows here from Excel... (e.g. 11000016 [TAB] Dasan Dewasam [TAB] 2239993609 [TAB] Turnaround)"
                   className="w-full font-mono bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-900 focus:outline-none focus:border-secondary"
                 ></textarea>
 
@@ -1325,19 +1387,19 @@ export const IntakeView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    aria-label="Bulk Location (KSA Region)"
-                    value={bulkLocation}
-                    onChange={(e) => setBulkLocation(e.target.value)}
-                    className={`border bg-white rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-secondary cursor-pointer ${
-                      !bulkLocation ? 'border-amber-300 text-slate-500' : 'border-slate-300 text-slate-800'
-                    }`}
-                  >
-                    <option value="">Location (KSA Region) * — Select...</option>
-                    {availableLocations.map((loc) => (
-                      <option key={loc.id} value={loc.name}>{loc.name}</option>
-                    ))}
-                  </select>
+                  <div className="w-60">
+                    <SearchableSelect
+                      ariaLabel="Bulk Location (KSA Region)"
+                      value={bulkLocation}
+                      onChange={setBulkLocation}
+                      placeholder="Location (KSA Region) * — Select..."
+                      searchPlaceholder="Search KSA location..."
+                      options={availableLocations.map((loc) => ({ value: loc.name, label: loc.name }))}
+                      className={`w-full border bg-white rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-secondary ${
+                        !bulkLocation ? 'border-amber-300 text-slate-500' : 'border-slate-300 text-slate-800'
+                      }`}
+                    />
+                  </div>
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
                     {bulkRows.filter(r => r.status === 'READY').length} Ready
                   </span>
@@ -1493,23 +1555,21 @@ export const IntakeView: React.FC = () => {
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
                     Test Protocol / Medical Exam *
                   </label>
-                  <select
+                  <SearchableSelect
                     value={preBookTestId}
-                    onChange={(e) => {
-                      const tid = e.target.value;
+                    onChange={(tid) => {
                       setPreBookTestId(tid);
                       setPreBookSubmitted(false);
                       const found = tests.find(t => t.id === tid);
                       if (found) setPreBookTitle(found.name);
                     }}
+                    searchPlaceholder="Search test protocol..."
+                    options={tests.map((t) => ({
+                      value: t.id,
+                      label: `${t.id} — ${t.name} (${t.validityMonths > 0 ? `${t.validityMonths} Months Validity` : 'One-off/swab'})`
+                    }))}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
-                  >
-                    {tests.map(t => (
-                      <option key={t.id} value={t.id}>
-                        {t.id} — {t.name} ({t.validityMonths > 0 ? `${t.validityMonths} Months Validity` : 'One-off/swab'})
-                      </option>
-                    ))}
-                  </select>
+                  />
                   {tests.find(t => t.id === preBookTestId) && (
                     <div className="mt-1 text-[11px] text-slate-400 flex items-center justify-between">
                       <span>SAP Material Code: <strong className="text-slate-600 font-mono">{preBookTestId}</strong></span>
@@ -1522,22 +1582,24 @@ export const IntakeView: React.FC = () => {
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
                     Department / Division *
                   </label>
-                  <select
+                  <SearchableSelect
                     value={preBookDept}
-                    onChange={(e) => {
-                      setPreBookDept(e.target.value);
+                    onChange={(val) => {
+                      setPreBookDept(val);
                       setPreBookSubmitted(false);
                     }}
+                    searchPlaceholder="Search department..."
+                    options={[
+                      { value: 'PMTA', label: 'PMTA' },
+                      { value: 'CIVIL', label: 'CIVIL' },
+                      { value: 'MAINTENANCE', label: 'MAINTENANCE' },
+                      { value: 'LOGISTIC', label: 'LOGISTIC' },
+                      { value: 'E&I', label: 'E&I' },
+                      { value: 'ISSD', label: 'ISSD' },
+                      { value: 'VSD', label: 'VSD' }
+                    ]}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
-                  >
-                    <option value="PMTA">PMTA</option>
-                    <option value="CIVIL">CIVIL</option>
-                    <option value="MAINTENANCE">MAINTENANCE</option>
-                    <option value="LOGISTIC">LOGISTIC</option>
-                    <option value="E&I">E&amp;I</option>
-                    <option value="ISSD">ISSD</option>
-                    <option value="VSD">VSD</option>
-                  </select>
+                  />
                 </div>
               </div>
 
@@ -1546,18 +1608,16 @@ export const IntakeView: React.FC = () => {
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
                     Location (KSA Region) *
                   </label>
-                  <select
+                  <SearchableSelect
                     value={preBookLocation}
-                    onChange={(e) => {
-                      setPreBookLocation(e.target.value);
+                    onChange={(val) => {
+                      setPreBookLocation(val);
                       setPreBookSubmitted(false);
                     }}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white cursor-pointer"
-                  >
-                    {availableLocations.map((loc) => (
-                      <option key={loc.id} value={loc.name}>{loc.name}</option>
-                    ))}
-                  </select>
+                    searchPlaceholder="Search KSA location..."
+                    options={availableLocations.map((loc) => ({ value: loc.name, label: loc.name }))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
+                  />
                 </div>
 
                 <div>

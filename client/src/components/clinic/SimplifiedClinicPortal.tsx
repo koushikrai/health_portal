@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '../../api/client';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { PdfReportViewerModal } from '../certificate/PdfReportViewerModal';
 import { CertificateModal } from '../certificate/CertificateModal';
 
@@ -695,17 +696,18 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                   <label className="text-[11px] font-bold text-slate-500 uppercase whitespace-nowrap hidden md:inline">
                     Medical Center:
                   </label>
-                  <select
-                    value={selectedVendorId}
-                    onChange={(e) => setSelectedVendorId(e.target.value)}
-                    className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-secondary cursor-pointer min-w-[200px]"
-                  >
-                    {clinics.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} - {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="min-w-[230px]">
+                    <SearchableSelect
+                      value={selectedVendorId}
+                      onChange={setSelectedVendorId}
+                      searchPlaceholder="Search medical center..."
+                      options={clinics.map((c) => ({
+                        value: c.id,
+                        label: `${c.code} - ${c.name}`
+                      }))}
+                      className="w-full text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-secondary"
+                    />
+                  </div>
                 </div>
               )}
 

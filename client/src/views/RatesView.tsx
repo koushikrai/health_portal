@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { StatCard } from '../components/ui/StatCard';
 import { api } from '../api/client';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 
 export const RatesView: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'bands' | 'sap'>('ledger');
@@ -292,18 +293,18 @@ export const RatesView: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              <select
-                value={deptFilter}
-                onChange={(e) => setDeptFilter(e.target.value)}
-                className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-700 font-semibold focus:outline-none focus:border-secondary shadow-sm"
-              >
-                <option value="All">All Departments ({departments.length})</option>
-                {departments.map((d: any) => (
-                  <option key={d.id} value={d.name}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+              <div className="w-56">
+                <SearchableSelect
+                  value={deptFilter}
+                  onChange={setDeptFilter}
+                  searchPlaceholder="Search department..."
+                  options={[
+                    { value: 'All', label: `All Departments (${departments.length})` },
+                    ...departments.map((d: any) => ({ value: d.name, label: d.name }))
+                  ]}
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-700 font-semibold focus:outline-none focus:border-secondary shadow-sm"
+                />
+              </div>
 
               <select
                 value={tierFilter}

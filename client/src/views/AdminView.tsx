@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 import { AdminEmployeeMasterPanel } from '../components/admin/AdminEmployeeMasterPanel';
 import { AdminLocationsPanel } from '../components/admin/AdminLocationsPanel';
 
@@ -1560,18 +1561,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ userRole }) => {
             <form onSubmit={handleSaveRate} className="mt-4 space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">SAP Medical Test Package *</label>
-                <select
-                  required
+                <SearchableSelect
                   value={rateForm.testId}
-                  onChange={(e) => setRateForm({ ...rateForm, testId: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-secondary cursor-pointer"
-                >
-                  {tests.map(t => (
-                    <option key={t.id} value={t.id}>
-                      {t.id} — {t.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setRateForm({ ...rateForm, testId: val })}
+                  searchPlaceholder="Search test code or name..."
+                  options={tests.map((t) => ({
+                    value: t.id,
+                    label: `${t.id} — ${t.name}`
+                  }))}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-secondary"
+                />
               </div>
 
               <div>

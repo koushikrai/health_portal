@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
+import { SearchableSelect } from '../common/SearchableSelect';
 
 export interface SlotAllocationWorkspaceProps {
   slotId: string;
@@ -968,38 +969,37 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                         Location (KSA Region) *
                       </label>
-                      <select
+                      <SearchableSelect
                         value={targetKsaLocation}
-                        onChange={(e) => setTargetKsaLocation(e.target.value)}
-                        className={`w-full border rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-orange-500 focus:bg-white shadow-2xs cursor-pointer ${
+                        onChange={setTargetKsaLocation}
+                        placeholder="Select KSA Location..."
+                        searchPlaceholder="Search KSA location..."
+                        options={availableLocations.map((loc) => ({ value: loc.name, label: loc.name }))}
+                        className={`w-full border rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-orange-500 focus:bg-white shadow-2xs ${
                           !targetKsaLocation
                             ? 'bg-amber-50/40 border-amber-300 text-slate-500'
                             : 'bg-slate-50 border-slate-200 text-slate-800'
                         }`}
-                      >
-                        <option value="">Select KSA Location...</option>
-                        {availableLocations.map((loc) => (
-                          <option key={loc.id} value={loc.name}>{loc.name}</option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                         Target Clinic Allocation
                       </label>
-                      <select
+                      <SearchableSelect
                         value={targetClinicAllocation}
-                        onChange={(e) => setTargetClinicAllocation(e.target.value)}
+                        onChange={setTargetClinicAllocation}
+                        searchPlaceholder="Search clinic..."
+                        options={[
+                          { value: 'AUTO', label: 'Auto-Assign to Best Vacant Clinic' },
+                          ...clinicStats.map((c: any) => ({
+                            value: c.vendorId,
+                            label: `Assign Selected to: ${c.vendorName} (${c.remainingSlots} slots available)`
+                          }))
+                        ]}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-orange-500 focus:bg-white shadow-2xs"
-                      >
-                        <option value="AUTO">Auto-Assign to Best Vacant Clinic</option>
-                        {clinicStats.map((c: any) => (
-                          <option key={c.vendorId} value={c.vendorId}>
-                            Assign Selected to: {c.vendorName} ({c.remainingSlots} slots available)
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div>
@@ -1101,21 +1101,19 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                     </div>
 
                     <div className="sm:col-span-4">
-                      <select
+                      <SearchableSelect
                         value={rosterDeptFilter}
-                        onChange={(e) => {
-                          setRosterDeptFilter(e.target.value);
+                        onChange={(val) => {
+                          setRosterDeptFilter(val);
                           setRosterPage(1);
                         }}
+                        searchPlaceholder="Search department..."
+                        options={[
+                          { value: 'ALL', label: 'Department: All Departments' },
+                          ...availableDepartments.map((dept) => ({ value: dept, label: dept }))
+                        ]}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 font-semibold focus:outline-none focus:border-orange-500 focus:bg-white shadow-2xs"
-                      >
-                        <option value="ALL">Department: All Departments</option>
-                        {availableDepartments.map((dept) => (
-                          <option key={dept} value={dept}>
-                            {dept}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div className="sm:col-span-2">
@@ -1482,18 +1480,16 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                     </div>
 
                     <div className="sm:col-span-3">
-                      <select
+                      <SearchableSelect
                         value={assignedClinicFilter}
-                        onChange={(e) => setAssignedClinicFilter(e.target.value)}
+                        onChange={setAssignedClinicFilter}
+                        searchPlaceholder="Search clinic..."
+                        options={[
+                          { value: 'ALL', label: `All Clinics (${clinicStats.length || 4})` },
+                          ...clinicStats.map((c: any) => ({ value: c.vendorId, label: c.vendorName }))
+                        ]}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 font-semibold focus:outline-none focus:border-orange-500 shadow-2xs"
-                      >
-                        <option value="ALL">All Clinics ({clinicStats.length || 4})</option>
-                        {clinicStats.map((c: any) => (
-                          <option key={c.vendorId} value={c.vendorId}>
-                            {c.vendorName}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div className="sm:col-span-3">

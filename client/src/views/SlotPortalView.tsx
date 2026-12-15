@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { SlotAssignmentModal } from '../components/slots/SlotAssignmentModal';
+import { SlotAllocationWorkspace as SlotWorkforcePanel } from '../components/slots/SlotAllocationWorkspace';
+import { SearchableSelect } from '../components/common/SearchableSelect';
 
 interface ClinicSlotItem {
   id: string;
@@ -97,8 +99,13 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
     );
   }
   // Module Navigation
-  const [activeMenu, setActiveMenu] = useState<'queue' | 'by-clinic' | 'price-comparison'>('queue');
+  const [activeMenu, setActiveMenu] = useState<'queue' | 'slot-requested' | 'by-clinic' | 'price-comparison'>('queue');
   const [selectedRoleView, setSelectedRoleView] = useState<string>('Central Medical Team');
+
+  // Slot Requested (Booked Slots & Workforce Assignment) State
+  const [workforceSlotId, setWorkforceSlotId] = useState<string | null>(null);
+  const [workforceSlotSearch, setWorkforceSlotSearch] = useState<string>('');
+  const [workforceSlotStatusFilter, setWorkforceSlotStatusFilter] = useState<'ALL' | 'PENDING' | 'FULL'>('ALL');
 
   useEffect(() => {
     if (userRole === 'CENTRAL') {
@@ -124,15 +131,47 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
   // Selected request in queue (which card is active/expanded for clinic assignment)
   const [selectedReqId, setSelectedReqId] = useState<string | null>(null);
 
-  // List View Search, Status Filter & Accordion Dropdown State
+  // List View Search, Status Filter, KSA Region Filter & Accordion Dropdown State
   const [listSearch, setListSearch] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'ALLOCATED'>('ALL');
+  const [regionFilter, setRegionFilter] = useState<string>('ALL');
+  const [dynamicLocations, setDynamicLocations] = useState<Array<{ id: string; name: string; region: string }>>([]);
   const [expandedReqIds, setExpandedReqIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
+    api.getLocations()
+      .then(res => {
+        if (Array.isArray(res.data?.locations)) {
+          setDynamicLocations(res.data.locations);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const detectSlotRegion = (req: SlotRequestItem): string => {
+    const haystack = `${req.note || ''} ${req.plant || ''} ${req.title || ''}`.toLowerCase();
+    // Match against Admin-configured dynamic locations first
+    for (const loc of dynamicLocations) {
+      if (loc.name && haystack.includes(loc.name.toLowerCase())) {
+        return loc.region || 'Eastern';
+      }
+    }
+    if (/(western|yanbu|yanpet|yansab|jeddah|rabigh)/i.test(haystack)) return 'Western';
+    if (/(central|riyadh|al-kharj|kharj)/i.test(haystack)) return 'Central';
+    if (/(northern|tabuk|hail|waad|ras al-khair)/i.test(haystack)) return 'Northern';
+    if (/(southern|abha|jazan|jizan|najran)/i.test(haystack)) return 'Southern';
+    return 'Eastern';
+  };
+
+  useEffect(() => {
     const slotParam = searchParams.get('slotId');
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'slot-requested' || tabParam === 'workforce') {
+      setActiveMenu('slot-requested');
+    }
     if (slotParam) {
       setSelectedReqId(slotParam);
+      setWorkforceSlotId(slotParam);
       setExpandedReqIds(prev => ({ ...prev, [slotParam]: true }));
     }
   }, [searchParams]);
@@ -525,14 +564,55 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
 
   const pendingCount = queue.filter(req => getCardAllocatedSum(req.id) < req.requestedSlots).length;
   const fullyAllocatedCount = queue.filter(req => getCardAllocatedSum(req.id) >= req.requestedSlots).length;
+  const totalVacantSlots = queue.reduce((sum, req) => sum + Math.max(0, req.requestedSlots - (req.assignedSlots || 0)), 0);
+
+  const filteredWorkforceSlots = queue.filter((s) => {
+    const remaining = Math.max(0, s.requestedSlots - (s.assignedSlots || 0));
+    if (workforceSlotStatusFilter === 'PENDING' && remaining <= 0) return false;
+    if (workforceSlotStatusFilter === 'FULL' && remaining > 0) return false;
+    if (workforceSlotSearch.trim()) {
+      const q = workforceSlotSearch.toLowerCase();
+      const match =
+        s.id.toLowerCase().includes(q) ||
+        s.title.toLowerCase().includes(q) ||
+        (s.department || '').toLowerCase().includes(q) ||
+        (s.plant || '').toLowerCase().includes(q);
+      if (!match) return false;
+    }
+    return true;
+  });
+
+  const activeWorkforceSlot = workforceSlotId
+    ? queue.find((s) => s.id === workforceSlotId) || null
+    : null;
+
+  // Build available region filter options (always Eastern & Western, plus any extra dynamic regions)
+  const regionOptions = Array.from(
+    new Set([
+      'Eastern',
+      'Western',
+      ...dynamicLocations.map(l => l.region).filter(Boolean),
+      ...queue.map(q => detectSlotRegion(q))
+    ])
+  );
+
+  const regionCounts: Record<string, number> = {};
+  regionOptions.forEach(r => {
+    regionCounts[r] = queue.filter(req => detectSlotRegion(req) === r).length;
+  });
 
   const filteredQueue = queue.filter(req => {
+    if (regionFilter !== 'ALL' && detectSlotRegion(req) !== regionFilter) {
+      return false;
+    }
     if (listSearch.trim()) {
       const q = listSearch.toLowerCase();
+      const region = detectSlotRegion(req).toLowerCase();
       const match =
         req.id.toLowerCase().includes(q) ||
         req.title.toLowerCase().includes(q) ||
         req.department.toLowerCase().includes(q) ||
+        region.includes(q) ||
         (req.plant && req.plant.toLowerCase().includes(q));
       if (!match) return false;
     }
@@ -552,6 +632,7 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
         <div>
           <h1 className="text-[22px] font-bold text-[#1B2430] tracking-tight">
             {activeMenu === 'queue' && 'Allocation queue'}
+            {activeMenu === 'slot-requested' && 'Slot Requested (Booked Slots & Workforce)'}
             {activeMenu === 'by-clinic' && 'Allocations by clinic'}
             {activeMenu === 'price-comparison' && 'Price comparison'}
           </h1>
@@ -612,6 +693,29 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
 
         <button
           type="button"
+          onClick={() => {
+            setWorkforceSlotId(null);
+            setActiveMenu('slot-requested');
+          }}
+          className={`px-4 py-2.5 rounded-lg text-[13px] font-semibold transition-all cursor-pointer min-h-[44px] flex items-center gap-2 ${
+            activeMenu === 'slot-requested'
+              ? 'bg-secondary text-white shadow-xs'
+              : 'bg-white border border-[#DDE3E9] text-[#1B2430] hover:bg-slate-50'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px]">group_add</span>
+          <span>Slot Requested (Booked Slots &amp; Workforce)</span>
+          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+            activeMenu === 'slot-requested'
+              ? 'bg-white/20 text-white'
+              : 'bg-orange-100 text-orange-800'
+          }`}>
+            {totalVacantSlots} Vacant
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveMenu('by-clinic')}
           className={`px-4 py-2.5 rounded-lg text-[13px] font-semibold transition-all cursor-pointer min-h-[44px] ${
             activeMenu === 'by-clinic'
@@ -645,10 +749,13 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
           {lastConfirmedSlotId && (
             <button
               type="button"
-              onClick={() => navigate(`/requests?mode=slots&slotId=${encodeURIComponent(lastConfirmedSlotId)}`)}
+              onClick={() => {
+                setWorkforceSlotId(lastConfirmedSlotId);
+                setActiveMenu('slot-requested');
+              }}
               className="ml-2 px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-bold text-[11px] shrink-0 cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
             >
-              Assign in Request Queue &rarr;
+              Assign Workforce &rarr;
             </button>
           )}
         </div>
@@ -682,6 +789,41 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                   ✕
                 </button>
               )}
+            </div>
+
+            {/* KSA Region Filter Switch (Eastern / Western / Dynamic Regions) */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-[#DDE3E9] shrink-0">
+              <span className="material-symbols-outlined text-[15px] text-slate-500 pl-1.5 pr-0.5">location_on</span>
+              <button
+                type="button"
+                onClick={() => setRegionFilter('ALL')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  regionFilter === 'ALL'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                All KSA ({queue.length})
+              </button>
+              {regionOptions.map(region => (
+                <button
+                  key={region}
+                  type="button"
+                  onClick={() => setRegionFilter(region)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+                    regionFilter === region
+                      ? region === 'Western'
+                        ? 'bg-secondary text-white shadow-xs'
+                        : 'bg-primary text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{region}</span>
+                  <span className={`text-[10px] font-bold ${regionFilter === region ? 'text-white/90' : 'text-slate-400'}`}>
+                    ({regionCounts[region] || 0})
+                  </span>
+                </button>
+              ))}
             </div>
 
             {/* Status Filter Tabs & Expand/Collapse All */}
@@ -748,19 +890,19 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
           ) : filteredQueue.length === 0 ? (
             <div className="p-12 text-center space-y-3 bg-white rounded-xl border border-[#DDE3E9]">
               <div className="text-sm font-bold text-[#1B2430]">
-                {listSearch || statusFilter !== 'ALL'
+                {listSearch || statusFilter !== 'ALL' || regionFilter !== 'ALL'
                   ? 'No Slot Allocation Requests Match Your Filter'
                   : 'No Pending Slot Allocation Requests'}
               </div>
               <p className="text-xs text-[#5A6472] max-w-sm mx-auto">
-                {listSearch || statusFilter !== 'ALL'
-                  ? 'Try clearing the search or status filters to view all pre-booked batches.'
+                {listSearch || statusFilter !== 'ALL' || regionFilter !== 'ALL'
+                  ? 'Try clearing the search, region, or status filters to view all pre-booked batches.'
                   : 'All pre-booked employee slots have been allocated across partner clinics.'}
               </p>
-              {(listSearch || statusFilter !== 'ALL') && (
+              {(listSearch || statusFilter !== 'ALL' || regionFilter !== 'ALL') && (
                 <button
                   type="button"
-                  onClick={() => { setListSearch(''); setStatusFilter('ALL'); }}
+                  onClick={() => { setListSearch(''); setStatusFilter('ALL'); setRegionFilter('ALL'); }}
                   className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#1B2430] rounded-lg transition-colors cursor-pointer"
                 >
                   Clear Filters
@@ -822,6 +964,22 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-[#5A6472] border border-[#DDE3E9]">
                             {req.department}
                           </span>
+                          {(() => {
+                            const slotRegion = detectSlotRegion(req);
+                            const isWestern = slotRegion === 'Western';
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                  isWestern
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-blue-50 text-blue-800 border-blue-200'
+                                }`}
+                              >
+                                <span className="material-symbols-outlined text-[13px]">location_on</span>
+                                {slotRegion} Region
+                              </span>
+                            );
+                          })()}
                           {req.daysRemaining !== undefined && (
                             <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#FDECD6] text-[#7A3A05]">
                               Disappears in {req.daysRemaining}d
@@ -964,15 +1122,16 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
 
                             <button
                               type="button"
-                              onClick={() =>
-                                navigate(`/requests?mode=slots&slotId=${encodeURIComponent(req.id)}`)
-                              }
+                              onClick={() => {
+                                setWorkforceSlotId(req.id);
+                                setActiveMenu('slot-requested');
+                              }}
                               className="px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-xl text-xs font-bold transition-all min-h-[40px] cursor-pointer flex items-center gap-1.5"
-                              title="Open this booked slot in Request Queue to assign employees"
+                              title="Assign employees to this booked slot quota"
                             >
                               <span className="material-symbols-outlined text-[16px]">group_add</span>
                               <span>
-                                Assign in Request Queue ({req.assignedSlots || 0}/{req.requestedSlots}) &rarr;
+                                Assign Workforce ({req.assignedSlots || 0}/{req.requestedSlots}) &rarr;
                               </span>
                             </button>
 
@@ -992,6 +1151,214 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB 1B: SLOT REQUESTED (BOOKED SLOTS & WORKFORCE — FULL-WIDTH CLICK & OPEN) */}
+      {activeMenu === 'slot-requested' && !activeWorkforceSlot && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-4 w-full">
+          {/* Header, Status Pills & Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="font-display font-extrabold text-sm text-slate-900">
+                Booked Slot Quotas
+              </h2>
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-xs">
+                {filteredWorkforceSlots.length}
+              </span>
+              <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200 ml-1">
+                {[
+                  { id: 'ALL', label: 'All' },
+                  { id: 'PENDING', label: 'Needs Workforce' },
+                  { id: 'FULL', label: 'Completed' }
+                ].map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setWorkforceSlotStatusFilter(pill.id as 'ALL' | 'PENDING' | 'FULL')}
+                    className={`py-1 px-2.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                      workforceSlotStatusFilter === pill.id
+                        ? 'bg-primary text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative w-full sm:w-72">
+                <span className="material-symbols-outlined text-[16px] text-slate-400 absolute left-3 top-1/2 -translate-y-1/2">search</span>
+                <input
+                  type="text"
+                  value={workforceSlotSearch}
+                  onChange={(e) => setWorkforceSlotSearch(e.target.value)}
+                  placeholder="Search MR/SR ID, protocol, department..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-secondary focus:bg-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveMenu('queue')}
+                className="px-3 py-1.5 rounded-xl bg-orange-50 text-secondary border border-orange-200 text-xs font-bold hover:bg-orange-100 transition-colors shrink-0 cursor-pointer"
+              >
+                Split Clinics
+              </button>
+            </div>
+          </div>
+
+          {filteredWorkforceSlots.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500 space-y-2">
+              <p className="font-bold text-slate-800 text-sm">No Booked Slot Quotas Match This Filter</p>
+              <p>Allocate clinic quotas in the Allocation Queue tab first, or reset your filter.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    <th className="py-2.5 px-3">Request ID</th>
+                    <th className="py-2.5 px-3">Protocol &amp; Facility</th>
+                    <th className="py-2.5 px-3">Department</th>
+                    <th className="py-2.5 px-3">Clinic Split</th>
+                    <th className="py-2.5 px-3">Due Date</th>
+                    <th className="py-2.5 px-3">Assigned / Total</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredWorkforceSlots.map((s) => {
+                    const assigned = s.assignedSlots || 0;
+                    const remaining = Math.max(0, s.requestedSlots - assigned);
+                    const pct = s.requestedSlots > 0 ? Math.min(100, Math.round((assigned / s.requestedSlots) * 100)) : 0;
+                    const hasSplit = Array.isArray(s.activeAllocations) && s.activeAllocations.length > 0;
+                    const formattedDue = s.needByDate
+                      ? new Date(s.needByDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                      : '—';
+                    return (
+                      <tr
+                        key={s.id}
+                        onClick={() => setWorkforceSlotId(s.id)}
+                        className="hover:bg-orange-50/40 transition-colors cursor-pointer group"
+                      >
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <span className="font-mono text-[11px] font-bold text-primary bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                            {s.id}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="font-bold text-slate-900 group-hover:text-secondary transition-colors">
+                            {s.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {s.plant || 'General'} &bull; {detectSlotRegion(s)} Region
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap font-semibold text-slate-700">
+                          {s.department}
+                        </td>
+                        <td className="py-3.5 px-3">
+                          {hasSplit && s.activeAllocations ? (
+                            <div className="flex flex-wrap gap-1">
+                              {s.activeAllocations.map((c: any) => (
+                                <span
+                                  key={c.vendorId}
+                                  className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap"
+                                >
+                                  {c.vendorCode}: {c.assignedSlots || 0}/{c.allocatedSlots}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">Not split yet</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap text-slate-600 font-medium">
+                          {formattedDue}
+                        </td>
+                        <td className="py-3.5 px-3 min-w-[150px]">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 mb-1">
+                            <span>{assigned} / {s.requestedSlots}</span>
+                            <span className="text-[10px] font-semibold text-slate-400">{pct}% assigned</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${pct >= 100 ? 'bg-emerald-500' : 'bg-secondary'}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                            remaining === 0 && s.allocatedSlots > 0
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : hasSplit
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-700'
+                          }`}>
+                            {!hasSplit
+                              ? 'Needs Clinic Split'
+                              : remaining === 0
+                                ? 'Fully Assigned'
+                                : `${remaining} Unassigned`}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setWorkforceSlotId(s.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 group-hover:bg-secondary text-slate-800 group-hover:text-white font-bold text-xs transition-colors cursor-pointer"
+                          >
+                            <span>Open</span>
+                            <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 1B (OPENED): FULL-WIDTH WORKFORCE ASSIGNMENT WORKSPACE */}
+      {activeMenu === 'slot-requested' && activeWorkforceSlot && (
+        <div className="space-y-4 w-full">
+          <div className="flex items-center justify-between bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setWorkforceSlotId(null)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-secondary transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+              <span>Back to All Booked Slot Quotas</span>
+            </button>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-mono font-bold text-primary bg-slate-100 px-2 py-0.5 rounded">
+                {activeWorkforceSlot.id}
+              </span>
+              <span className="font-semibold text-slate-700 hidden sm:inline">{activeWorkforceSlot.title}</span>
+            </div>
+          </div>
+
+          <SlotWorkforcePanel
+            slotId={activeWorkforceSlot.id}
+            inline={true}
+            isActive={true}
+            onAssignmentUpdated={loadQueueData}
+            onGoToSlotPortal={() => {
+              setWorkforceSlotId(null);
+              setActiveMenu('queue');
+            }}
+          />
         </div>
       )}
 
@@ -1195,22 +1562,20 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                 <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1">
                   Medical Test Package *
                 </label>
-                <select
+                <SearchableSelect
                   value={newTestId}
-                  onChange={(e) => {
-                    const tid = e.target.value;
+                  onChange={(tid) => {
                     setNewTestId(tid);
                     const found = masterTests.find(t => t.id === tid);
                     if (found) setNewTitle(found.name);
                   }}
+                  searchPlaceholder="Search medical test..."
+                  options={masterTests.map((t) => ({
+                    value: t.id,
+                    label: `${t.id} — ${t.name} (${t.validityMonths > 0 ? `${t.validityMonths} Months Validity` : 'One-off/swab'})`
+                  }))}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-secondary"
-                >
-                  {masterTests.map(t => (
-                    <option key={t.id} value={t.id}>
-                      {t.id} — {t.name} ({t.validityMonths > 0 ? `${t.validityMonths} Months Validity` : 'One-off/swab'})
-                    </option>
-                  ))}
-                </select>
+                />
                 {masterTests.find(t => t.id === newTestId) && (
                   <div className="mt-1 text-[11px] text-slate-400 flex items-center justify-between">
                     <span>SAP Material Code: <strong className="text-slate-600 font-mono">{newTestId}</strong></span>
@@ -1224,18 +1589,20 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1">
                     Department
                   </label>
-                  <select
+                  <SearchableSelect
                     value={newDept}
-                    onChange={(e) => setNewDept(e.target.value)}
+                    onChange={setNewDept}
+                    searchPlaceholder="Search department..."
+                    options={[
+                      { value: 'PMTA', label: 'PMTA' },
+                      { value: 'CIVIL', label: 'CIVIL' },
+                      { value: 'MAINTENANCE', label: 'MAINTENANCE' },
+                      { value: 'LOGISTIC', label: 'LOGISTIC' },
+                      { value: 'E&I', label: 'E&I' },
+                      { value: 'ISSD', label: 'ISSD' }
+                    ]}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900"
-                  >
-                    <option value="PMTA">PMTA</option>
-                    <option value="CIVIL">CIVIL</option>
-                    <option value="MAINTENANCE">MAINTENANCE</option>
-                    <option value="LOGISTIC">LOGISTIC</option>
-                    <option value="E&I">E&amp;I</option>
-                    <option value="ISSD">ISSD</option>
-                  </select>
+                  />
                 </div>
 
                 <div>

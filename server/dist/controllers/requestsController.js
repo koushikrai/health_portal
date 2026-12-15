@@ -117,10 +117,19 @@ class RequestsController {
             if (!Array.isArray(requests) || requests.length === 0) {
                 return res.status(400).json({ error: 'Array of requests required' });
             }
-            const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
             const existingBatchesCount = await requestRepository_1.RequestRepository.count();
-            const batchId = `BULK-${dateStr}-${String(existingBatchesCount + 1).padStart(4, '0')}`;
-            const effectiveBatchName = batchName || (fileName ? `Upload: ${fileName}` : `Bulk Batch ${batchId}`);
+            const allExisting = await requestRepository_1.RequestRepository.findAllWithDetails();
+            let maxMrSeq = 1000 + existingBatchesCount;
+            for (const reqItem of allExisting) {
+                const m = reqItem.id.match(/^MR-(\d+)/);
+                if (m) {
+                    const n = parseInt(m[1], 10);
+                    if (n > maxMrSeq)
+                        maxMrSeq = n;
+                }
+            }
+            const batchId = `MR-${maxMrSeq + 1}`;
+            const effectiveBatchName = batchName || (fileName ? `Upload: ${fileName}` : `Medical Batch ${batchId}`);
             const createdList = [];
             const skipped = [];
             let rowIdx = 1;
@@ -139,7 +148,7 @@ class RequestsController {
                         name: item.name || item.employeeName,
                         department: item.department || 'LOGISTIC',
                         division: plant || 'ECC Facility',
-                        iqamaId: empIdentifier.length === 10 ? empIdentifier : undefined,
+                        iqamaId: item.iqamaId ? String(item.iqamaId).trim() : (empIdentifier.length === 10 ? empIdentifier : undefined),
                         status: 'Active'
                     });
                 }
@@ -215,12 +224,14 @@ class RequestsController {
                         bId = r.id.split('-').slice(0, 3).join('-');
                     else if (r.id.startsWith('SR-'))
                         bId = r.id.split('-').slice(0, 2).join('-');
+                    else if (r.id.startsWith('MR-'))
+                        bId = r.id.split('-').slice(0, 2).join('-');
                     else
                         continue;
                 }
                 if (!batchMap[bId]) {
                     let defaultTitle = meta.slotTitle || meta.batchName || r.test.name;
-                    let plant = meta.plant || r.employee.division || r.department || (bId.startsWith('SR-') ? 'Sadara Complex (Jubail)' : 'Main Complex');
+                    let plant = meta.plant || r.employee.division || r.department || (bId.startsWith('SR-') || bId.startsWith('MR-') ? 'Sadara Complex (Jubail)' : 'Main Complex');
                     if (bId === 'REQ-2026-0104') {
                         defaultTitle = 'Yanpet medical test';
                         plant = 'Yanpet Plant';
