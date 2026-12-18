@@ -13,7 +13,7 @@ if (isProduction && (!JWT_SECRET || JWT_SECRET.length < 32)) {
     throw new Error('FATAL SECURITY ERROR: JWT_SECRET environment variable must be set and at least 32 characters in production.');
 }
 const rawCorsOrigins = process.env.CORS_ORIGIN
-    ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+    ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
     : null;
 if (isProduction && (!rawCorsOrigins || rawCorsOrigins.length === 0)) {
     console.warn('SECURITY WARN: CORS_ORIGIN is not configured in production; cross-origin requests will be blocked by default.');

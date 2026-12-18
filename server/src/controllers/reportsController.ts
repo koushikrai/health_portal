@@ -525,6 +525,8 @@ export class ReportsController {
             else if (req.id.startsWith('REQ-2026-0102')) b = 'REQ-2026-0102';
             else if (req.id.startsWith('REQ-2026-0103')) b = 'REQ-2026-0103';
             else if (req.id.startsWith('SR-')) b = req.id.split('-').slice(0, 2).join('-');
+            else if (/^MR-\d{4}-\d{2}-\d+/.test(req.id)) b = req.id.split('-').slice(0, 4).join('-');
+            else if (req.id.startsWith('MR-')) b = req.id.split('-').slice(0, 2).join('-');
             else if (req.id.startsWith('BULK-')) b = req.id.split('-').slice(0, 3).join('-');
           }
           if (b && b !== 'BATCH-2026-CLEARANCE-ROSTER') {

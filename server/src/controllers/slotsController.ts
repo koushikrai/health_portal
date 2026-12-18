@@ -188,18 +188,8 @@ export class SlotsController {
         return res.status(400).json({ error: 'Valid positive number of slots required' });
       }
 
-      // Generate next MR ID (e.g. MR-1008) — unified MR-(Number) prefix across pre-booked slots
-      const existingSr = await SlotRepository.listAllIds();
-
-      let maxSeq = 1007;
-      existingSr.forEach(item => {
-        const match = item.id.match(/^(?:SR|MR)-(\d+)$/);
-        if (match) {
-          const num = parseInt(match[1], 10);
-          if (num > maxSeq) maxSeq = num;
-        }
-      });
-      const nextId = `MR-${maxSeq + 1}`;
+      // Generate next unified MR-YYYY-MM-XXXX reference ID (client standard format)
+      const nextId = await RequestRepository.getNextRequestId();
 
       // Resolve test title if not provided
       let effectiveTitle = title;

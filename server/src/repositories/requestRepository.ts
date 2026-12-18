@@ -188,20 +188,34 @@ export class RequestRepository {
   }
 
   static async getNextRequestId(): Promise<string> {
-    const allReqs = await prisma.medicalRequest.findMany({
-      where: { id: { startsWith: 'MR-2026-' } },
-      select: { id: true }
-    });
-    let maxNum = 140;
-    for (const r of allReqs) {
-      const parts = r.id.split('-');
-      if (parts.length === 3) {
-        const n = parseInt(parts[2], 10);
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const prefix = `MR-${year}-${month}-`;
+
+    const [reqRows, slotRows] = await Promise.all([
+      prisma.medicalRequest.findMany({
+        where: { id: { startsWith: prefix } },
+        select: { id: true }
+      }),
+      prisma.slotRequest.findMany({
+        where: { id: { startsWith: prefix } },
+        select: { id: true }
+      })
+    ]);
+
+    let maxNum = 0;
+    const regex = new RegExp(`^MR-${year}-${month}-(\\d+)`);
+    for (const row of [...reqRows, ...slotRows]) {
+      const m = row.id.match(regex);
+      if (m) {
+        const n = parseInt(m[1], 10);
         if (!isNaN(n) && n > maxNum) {
           maxNum = n;
         }
       }
     }
-    return `MR-2026-${String(maxNum + 1).padStart(4, '0')}`;
+
+    return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
   }
 }

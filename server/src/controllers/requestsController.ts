@@ -127,17 +127,7 @@ export class RequestsController {
         return res.status(400).json({ error: 'Array of requests required' });
       }
 
-      const existingBatchesCount = await RequestRepository.count();
-      const allExisting = await RequestRepository.findAllWithDetails();
-      let maxMrSeq = 1000 + existingBatchesCount;
-      for (const reqItem of allExisting) {
-        const m = reqItem.id.match(/^MR-(\d+)/);
-        if (m) {
-          const n = parseInt(m[1], 10);
-          if (n > maxMrSeq) maxMrSeq = n;
-        }
-      }
-      const batchId = `MR-${maxMrSeq + 1}`;
+      const batchId = await RequestRepository.getNextRequestId();
       const effectiveBatchName = batchName || (fileName ? `Upload: ${fileName}` : `Medical Batch ${batchId}`);
 
       const createdList: any[] = [];
@@ -238,6 +228,7 @@ export class RequestsController {
           else if (r.id.startsWith('REQ-2026-0103')) bId = 'REQ-2026-0103';
           else if (r.id.startsWith('BULK-')) bId = r.id.split('-').slice(0, 3).join('-');
           else if (r.id.startsWith('SR-')) bId = r.id.split('-').slice(0, 2).join('-');
+          else if (/^MR-\d{4}-\d{2}-\d+/.test(r.id)) bId = r.id.split('-').slice(0, 4).join('-');
           else if (r.id.startsWith('MR-')) bId = r.id.split('-').slice(0, 2).join('-');
           else continue;
         }

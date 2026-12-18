@@ -283,6 +283,9 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
         bId = meta.batchId;
       } else if (meta?.slotRequestId && !knownIds.has(meta.slotRequestId)) {
         bId = meta.slotRequestId;
+      } else if (/^MR-\d{4}-\d{2}-\d+/.test(r.id)) {
+        const autoId = r.id.split('-').slice(0, 4).join('-');
+        if (!knownIds.has(autoId)) bId = autoId;
       } else if (r.id.startsWith('MR-')) {
         const autoId = r.id.split('-').slice(0, 2).join('-');
         if (!knownIds.has(autoId)) bId = autoId;
