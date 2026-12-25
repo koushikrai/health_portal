@@ -34,7 +34,7 @@ export const IntakeView: React.FC = () => {
   ]);
   const [availableCostCenters, setAvailableCostCenters] = useState<Array<{ code: string; description?: string }>>([]);
   const [preBookLocation, setPreBookLocation] = useState<string>('Eastern Region (KSA — Jubail / Dammam / Khobar)');
-  const [preBookNeedBy, setPreBookNeedBy] = useState('2026-11-20');
+  const [preBookNeedBy, setPreBookNeedBy] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
   const [preBookNote, setPreBookNote] = useState('Advance capacity reservation for 50 unassigned workforce');
   const [preBookList, setPreBookList] = useState<any[]>([]);
   const [preBookLoading, setPreBookLoading] = useState(false);
@@ -2186,7 +2186,7 @@ export const IntakeView: React.FC = () => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-amber-800">Issuing Clinic:</span>
-                    <strong>{eligibility.previousReport?.vendorName || 'Arrazi Medical Center'}</strong>
+                    <strong>{eligibility.previousReport?.vendorName || 'Accredited Clinic'}</strong>
                   </div>
                   <div className="flex justify-between border-t border-amber-200/80 pt-1.5">
                     <span className="text-amber-800">Valid Until:</span>

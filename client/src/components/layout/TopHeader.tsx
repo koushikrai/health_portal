@@ -7,6 +7,7 @@ interface TopHeaderProps {
   currentTabLabel: string;
   userRole: string;
   userName: string;
+  canSwitchRole?: boolean;
   onSwitchRole: (role: string) => void;
   onLogout: () => void;
   onNavigateToTab?: (tabId: string) => void;
@@ -16,6 +17,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   currentTabLabel,
   userRole,
   userName,
+  canSwitchRole = false,
   onSwitchRole,
   onLogout,
   onNavigateToTab
@@ -141,7 +143,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
 
           {/* Role Quick Selector (Accessible for Admin Testing / Impersonation) */}
-          {(userRole === 'ADMIN' || localStorage.getItem('ecc_real_role') === 'ADMIN') && (
+          {canSwitchRole && (
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs text-slate-700 shadow-2xs">
               <span className="material-symbols-outlined text-[15px] text-secondary">badge</span>
               <span className="font-semibold text-slate-500 hidden sm:inline">Role:</span>

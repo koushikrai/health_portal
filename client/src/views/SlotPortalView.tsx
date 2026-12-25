@@ -223,7 +223,7 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
   const [newPlant, setNewPlant] = useState('');
   const [newCcMode, setNewCcMode] = useState<CostCenterMode>('COST_CENTER');
   const [newSlots, setNewSlots] = useState<number>(50);
-  const [newNeedBy, setNewNeedBy] = useState('2026-11-20');
+  const [newNeedBy, setNewNeedBy] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
   const [newNote, setNewNote] = useState('Turnaround advance reservation for 50 unassigned workforce');
   const [submittingPreBook, setSubmittingPreBook] = useState(false);
 

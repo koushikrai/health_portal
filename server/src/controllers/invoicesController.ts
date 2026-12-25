@@ -5,6 +5,7 @@ import { AuditService } from '../services/auditService';
 import { InvoiceRepository } from '../repositories/invoiceRepository';
 import { RequestRepository } from '../repositories/requestRepository';
 import { MasterRepository } from '../repositories/masterRepository';
+import path from 'path';
 import { safeErrorMessage } from '../config';
 
 export class InvoicesController {
@@ -84,7 +85,7 @@ export class InvoicesController {
         vatAmount,
         totalAmount,
         status: InvoiceStatus.SUBMITTED,
-        fileUrl: fileUrl || `${invoiceNo}.pdf`,
+        fileUrl: fileUrl ? path.basename(String(fileUrl)) : `${path.basename(String(invoiceNo))}.pdf`,
         lineItems: {
           create: lineData
         }

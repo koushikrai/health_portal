@@ -1,6 +1,5 @@
-import fs from 'fs';
-import path from 'path';
 import crypto from 'crypto';
+import { SettingsRepository } from '../repositories/settingsRepository';
 
 export interface LocationItem {
   id: string;
@@ -11,8 +10,7 @@ export interface LocationItem {
   createdAt: string;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const LOCATIONS_FILE = path.join(DATA_DIR, 'locations.json');
+const CONFIG_KEY = 'CONFIG_LOCATIONS';
 
 const DEFAULT_LOCATIONS: LocationItem[] = [
   {
@@ -33,37 +31,31 @@ const DEFAULT_LOCATIONS: LocationItem[] = [
   }
 ];
 
-function ensureFile(): LocationItem[] {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (!fs.existsSync(LOCATIONS_FILE)) {
-      fs.writeFileSync(LOCATIONS_FILE, JSON.stringify(DEFAULT_LOCATIONS, null, 2), 'utf-8');
-      return [...DEFAULT_LOCATIONS];
-    }
-    const raw = fs.readFileSync(LOCATIONS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch (err) {
-    console.error('Error reading locations.json, falling back to defaults:', err);
-  }
-  return [...DEFAULT_LOCATIONS];
-}
+let cachedLocations: LocationItem[] = [...DEFAULT_LOCATIONS];
 
-function saveLocations(items: LocationItem[]): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(LOCATIONS_FILE, JSON.stringify(items, null, 2), 'utf-8');
+function persistToDb(items: LocationItem[]): void {
+  SettingsRepository.saveJsonConfig(CONFIG_KEY, items, 'LocationService').catch((err) => {
+    console.error('[LocationService] Failed to persist locations to PostgreSQL:', err?.message || err);
+  });
 }
 
 export class LocationService {
+  static async hydrateFromDb(): Promise<void> {
+    try {
+      const saved = await SettingsRepository.getJsonConfig<LocationItem[]>(CONFIG_KEY);
+      if (Array.isArray(saved) && saved.length > 0) {
+        cachedLocations = saved;
+      } else {
+        await SettingsRepository.saveJsonConfig(CONFIG_KEY, DEFAULT_LOCATIONS, 'System Default');
+        cachedLocations = [...DEFAULT_LOCATIONS];
+      }
+    } catch (err: any) {
+      console.warn('[LocationService] DB hydration fallback to defaults:', err?.message || err);
+    }
+  }
+
   static listLocations(includeInactive = false): LocationItem[] {
-    const items = ensureFile();
-    return includeInactive ? items : items.filter(l => l.isActive !== false);
+    return includeInactive ? [...cachedLocations] : cachedLocations.filter((l) => l.isActive !== false);
   }
 
   static createLocation(payload: { name: string; region?: string; code?: string }): LocationItem {
@@ -72,8 +64,7 @@ export class LocationService {
       throw new Error('Location name is required');
     }
 
-    const items = ensureFile();
-    const duplicate = items.find(l => l.name.toLowerCase() === name.toLowerCase());
+    const duplicate = cachedLocations.find((l) => l.name.toLowerCase() === name.toLowerCase());
     if (duplicate) {
       throw new Error(`Location "${name}" already exists`);
     }
@@ -87,48 +78,51 @@ export class LocationService {
       createdAt: new Date().toISOString()
     };
 
-    items.push(newItem);
-    saveLocations(items);
+    cachedLocations = [...cachedLocations, newItem];
+    persistToDb(cachedLocations);
     return newItem;
   }
 
-  static updateLocation(id: string, payload: { name?: string; region?: string; code?: string; isActive?: boolean }): LocationItem {
-    const items = ensureFile();
-    const idx = items.findIndex(l => l.id === id);
+  static updateLocation(
+    id: string,
+    payload: { name?: string; region?: string; code?: string; isActive?: boolean }
+  ): LocationItem {
+    const idx = cachedLocations.findIndex((l) => l.id === id);
     if (idx === -1) {
       throw new Error('Location not found');
     }
 
-    const nextName = payload.name !== undefined ? payload.name.trim() : items[idx].name;
+    const nextName = payload.name !== undefined ? payload.name.trim() : cachedLocations[idx].name;
     if (!nextName) {
       throw new Error('Location name cannot be empty');
     }
 
-    const duplicate = items.find((l, i) => i !== idx && l.name.toLowerCase() === nextName.toLowerCase());
+    const duplicate = cachedLocations.find((l, i) => i !== idx && l.name.toLowerCase() === nextName.toLowerCase());
     if (duplicate) {
       throw new Error(`Location "${nextName}" already exists`);
     }
 
-    items[idx] = {
-      ...items[idx],
+    const updated: LocationItem = {
+      ...cachedLocations[idx],
       name: nextName,
-      region: payload.region !== undefined ? payload.region.trim() : items[idx].region,
-      code: payload.code !== undefined ? (payload.code.trim().toUpperCase() || undefined) : items[idx].code,
-      isActive: payload.isActive !== undefined ? payload.isActive : items[idx].isActive
+      region: payload.region !== undefined ? payload.region.trim() : cachedLocations[idx].region,
+      code: payload.code !== undefined ? (payload.code.trim().toUpperCase() || undefined) : cachedLocations[idx].code,
+      isActive: payload.isActive !== undefined ? payload.isActive : cachedLocations[idx].isActive
     };
 
-    saveLocations(items);
-    return items[idx];
+    cachedLocations = cachedLocations.map((l, i) => (i === idx ? updated : l));
+    persistToDb(cachedLocations);
+    return updated;
   }
 
   static deleteLocation(id: string): LocationItem {
-    const items = ensureFile();
-    const idx = items.findIndex(l => l.id === id);
+    const idx = cachedLocations.findIndex((l) => l.id === id);
     if (idx === -1) {
       throw new Error('Location not found');
     }
-    const [removed] = items.splice(idx, 1);
-    saveLocations(items);
+    const removed = cachedLocations[idx];
+    cachedLocations = cachedLocations.filter((_, i) => i !== idx);
+    persistToDb(cachedLocations);
     return removed;
   }
 }

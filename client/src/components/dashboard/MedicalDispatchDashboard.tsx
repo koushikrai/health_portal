@@ -8,6 +8,7 @@ interface MedicalDispatchDashboardProps {
   userRole?: string;
   vendorId?: string | null;
   onNavigateToTab?: (tab: string) => void;
+  invoiceOnly?: boolean;
 }
 
 interface ClinicRecord {
@@ -232,9 +233,12 @@ const Sparkline: React.FC<SparklineProps> = ({
 export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> = ({
   userRole = 'ADMIN',
   vendorId,
-  onNavigateToTab
+  onNavigateToTab,
+  invoiceOnly = false
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'inbound' | 'slots' | 'invoice' | 'entry'>('inbound');
+  const [activeSubTab, setActiveSubTab] = useState<'inbound' | 'slots' | 'invoice' | 'entry'>(
+    invoiceOnly ? 'invoice' : 'inbound'
+  );
   const [viewMode, setViewMode] = useState<'table' | 'workspace'>('table');
   const [tableSearch, setTableSearch] = useState<string>('');
   const [clinics, setClinics] = useState<ClinicRecord[]>([]);
@@ -313,6 +317,7 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
   const [invoiceSuccess, setInvoiceSuccess] = useState('');
   const [invoiceGroupingMode, setInvoiceGroupingMode] = useState<'batch' | 'flat'>('batch');
   const [expandedInvoiceBatches, setExpandedInvoiceBatches] = useState<Record<string, boolean>>({});
+  const [openedInvoiceBatchKey, setOpenedInvoiceBatchKey] = useState<string | null>(null);
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState('');
   const [selectedInvoiceBatchFilter, setSelectedInvoiceBatchFilter] = useState<string>('ALL');
   const [invoiceReqIdFilter, setInvoiceReqIdFilter] = useState<string>('');
@@ -766,7 +771,7 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
 
     filteredBulkCandidates.forEach((c) => {
       const rawDate = c.rawRequest?.createdAt;
-      const dateKey = rawDate ? new Date(rawDate).toISOString().slice(0, 10) : '2026-11-06';
+      const dateKey = rawDate ? new Date(rawDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
       const displayDate = rawDate
         ? new Date(rawDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
         : 'Recent Intake';
@@ -1976,7 +1981,8 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
 
   return (
     <div className="space-y-5">
-      {/* 1. TOP CLINIC BANNER & NAVIGATION BAR */}
+      {/* 1. TOP CLINIC BANNER & NAVIGATION BAR (Hidden in Invoice Clearance Only Mode) */}
+      {!invoiceOnly && (
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-4 lg:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -2021,7 +2027,8 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
           )}
         </div>
 
-        {/* Sub-Tab Navigation Bar: 1. Inbound Requests -> 2. Slot Scheduler -> 3. Invoice Clearance -> 4. Test & Lab Entry */}
+        {/* Sub-Tab Navigation Bar (Hidden in Invoice Clearance Only Mode) */}
+        {!invoiceOnly && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 bg-slate-100/90 p-1.5 rounded-2xl border border-slate-200/80">
           {[
             {
@@ -2078,8 +2085,10 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
             );
           })}
         </div>
+        )}
 
-        {/* 3. LIVE EXECUTIVE METRICS STRIP (100% Dynamically Calculated from Database) */}
+        {/* 3. LIVE EXECUTIVE METRICS STRIP (Hidden in Invoice Clearance Only Mode) */}
+        {!invoiceOnly && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {/* KPI 1: TODAY EXECUTED */}
           <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 flex flex-col justify-between">
@@ -2181,7 +2190,9 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
             </div>
           </div>
         </div>
+        )}
       </div>
+      )}
 
       {/* 4. MAIN WORKSPACE VIEW (SPLIT HORIZONTALLY: TOP = BULK UPLOAD, BOTTOM = CHOOSE ONE BY ONE) */}
       {activeSubTab === 'entry' && (() => {
@@ -4171,28 +4182,47 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
                   SAP Invoice Generation & 3-Way Match Clearance
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Reconcile completed medical examinations with SAP Purchase Contract <span className="font-mono font-bold text-slate-700">{currentClinic.contractNo}</span> for <span className="font-semibold text-slate-800">{currentClinic.name}</span>
-              </p>
             </div>
 
-            <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
-              <span className="text-xs text-slate-500 font-bold ml-1">Invoice Number:</span>
-              <input
-                type="text"
-                value={invoiceNo}
-                onChange={(e) => setInvoiceNo(e.target.value)}
-                placeholder="e.g. BAK-2026-091"
-                className="font-mono text-xs font-extrabold bg-white border border-slate-300 px-3 py-1.5 rounded-lg text-slate-900 focus:outline-none focus:border-primary shadow-2xs"
-              />
-              <button
-                type="button"
-                onClick={() => setInvoiceNo(`${currentClinic.code || 'INV'}-2026-${String(Math.floor(100 + Math.random() * 900))}`)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 transition-colors"
-                title="Generate new invoice number"
-              >
-                <span className="material-symbols-outlined text-[16px]">autorenew</span>
-              </button>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {invoiceOnly && userRole === 'ADMIN' && (
+                <div className="flex items-center gap-2 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Medical Center:
+                  </span>
+                  <select
+                    value={selectedVendorId}
+                    onChange={(e) => {
+                      const nextVendorId = e.target.value;
+                      setSelectedVendorId(nextVendorId);
+                      loadClinicData(nextVendorId);
+                    }}
+                    className="text-xs bg-white text-slate-800 font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:border-primary cursor-pointer shadow-2xs min-w-[200px]"
+                  >
+                    {clinics.map(c => (
+                      <option key={c.id} value={c.id}>{c.code} - {c.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+                <span className="text-xs text-slate-500 font-bold ml-1">Invoice Number:</span>
+                <input
+                  type="text"
+                  value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)}
+                  placeholder="e.g. BAK-2026-091"
+                  className="font-mono text-xs font-extrabold bg-white border border-slate-300 px-3 py-1.5 rounded-lg text-slate-900 focus:outline-none focus:border-primary shadow-2xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setInvoiceNo(`${currentClinic.code || 'INV'}-2026-${String(Math.floor(100 + Math.random() * 900))}`)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 transition-colors"
+                  title="Generate new invoice number"
+                >
+                  <span className="material-symbols-outlined text-[16px]">autorenew</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -4302,24 +4332,6 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
                       {billableRequests.length === completedRequests.length ? 'Deselect All' : `Select All (${completedRequests.length})`}
                     </span>
                   </button>
-
-                  {invoiceGroupingMode === 'batch' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const anyCollapsed = billableBatches.some(b => expandedInvoiceBatches[b.batchKey] === false);
-                        const next: Record<string, boolean> = {};
-                        billableBatches.forEach(b => {
-                          next[b.batchKey] = anyCollapsed ? true : false;
-                        });
-                        setExpandedInvoiceBatches(next);
-                      }}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">unfold_more</span>
-                      <span>Toggle All</span>
-                    </button>
-                  )}
                 </>
               )}
             </div>
@@ -4488,234 +4500,295 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
           </div>
 
           {/* ============================================================== */}
-          {/* VIEW 1: BATCH / SLOT WISE ACCORDION CARDS (DEFAULT & RECOMMENDED) */}
+          {/* VIEW 1: CLICK-TO-OPEN BILLABLE BATCHES TABLE -> DEDICATED PAGE */}
           {/* ============================================================== */}
-          {invoiceGroupingMode === 'batch' && (
-            <div className="space-y-3.5 pt-1">
-              {filteredBillableBatches.length === 0 ? (
-                <div className="py-10 text-center text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                  <span className="material-symbols-outlined text-[32px] text-slate-300 mb-1">inventory_2</span>
-                  <p className="text-xs font-semibold text-slate-600">No completed examinations match the search criteria.</p>
-                </div>
-              ) : (
-                <>
-                  {invoiceBatchSlice.visibleItems.map((batch) => {
-                  const isExpanded = expandedInvoiceBatches[batch.batchKey] !== false;
-                  const batchIds = batch.requests.map(r => r.id);
-                  const selectedInBatch = batch.requests.filter(r => billableRequests.includes(r.id)).length;
-                  const isAllSelected = selectedInBatch === batch.requests.length && batch.requests.length > 0;
-                  const isPartial = selectedInBatch > 0 && selectedInBatch < batch.requests.length;
+          {invoiceGroupingMode === 'batch' && (() => {
+            const activeOpenedBatch = openedInvoiceBatchKey
+              ? filteredBillableBatches.find(b => b.batchKey === openedInvoiceBatchKey) ||
+                billableBatches.find(b => b.batchKey === openedInvoiceBatchKey) ||
+                null
+              : null;
 
-                  return (
-                    <div
-                      key={batch.batchKey}
-                      className={`bg-white rounded-2xl border transition-all shadow-2xs overflow-hidden ${
-                        selectedInBatch > 0 ? 'border-primary/40 ring-1 ring-primary/20' : 'border-slate-200'
-                      }`}
+            if (activeOpenedBatch) {
+              const batch = activeOpenedBatch;
+              const batchIds = batch.requests.map(r => r.id);
+              const selectedInBatch = batch.requests.filter(r => billableRequests.includes(r.id)).length;
+              const isAllSelected = selectedInBatch === batch.requests.length && batch.requests.length > 0;
+              const isPartial = selectedInBatch > 0 && selectedInBatch < batch.requests.length;
+
+              return (
+                <div className="space-y-4 pt-1">
+                  {/* Back Navigation */}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOpenedInvoiceBatchKey(null)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
                     >
-                      {/* BATCH HEADER BAR */}
-                      <div
-                        onClick={() => toggleInvoiceBatchExpand(batch.batchKey)}
-                        className={`p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 cursor-pointer select-none transition-colors ${
-                          selectedInBatch > 0 ? 'bg-primary/5 hover:bg-primary/10' : 'bg-slate-50/80 hover:bg-slate-100/80'
-                        }`}
-                      >
-                        {/* Left: Checkbox + Origin Badge + Title */}
-                        <div className="flex items-center gap-3">
-                          <input
-                            type="checkbox"
-                            checked={isAllSelected}
-                            ref={(el) => {
-                              if (el) el.indeterminate = isPartial;
-                            }}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              handleToggleBatchRequests(batch.requests);
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            className="h-4.5 w-4.5 rounded accent-primary cursor-pointer shrink-0"
-                          />
+                      <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+                      <span>Back to All Billing Batches</span>
+                    </button>
+                  </div>
 
-                          <div className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                            batch.isSlot
-                              ? 'bg-amber-50 text-amber-700 border-amber-200'
-                              : batch.isBulk
-                              ? 'bg-teal-50 text-teal-700 border-teal-200'
-                              : 'bg-blue-50 text-blue-700 border-blue-200'
-                          }`}>
-                            <span className="material-symbols-outlined text-[19px]">
-                              {batch.isSlot ? 'event_available' : batch.isBulk ? 'inventory_2' : 'badge'}
+                  {/* Opened Batch Header & Candidate Billing Table */}
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                    <div className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/80 border-b border-slate-200/80">
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={isAllSelected}
+                          ref={(el) => {
+                            if (el) el.indeterminate = isPartial;
+                          }}
+                          onChange={() => handleToggleBatchRequests(batch.requests)}
+                          className="h-4.5 w-4.5 rounded accent-primary cursor-pointer shrink-0"
+                        />
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
+                              batch.isSlot
+                                ? 'bg-amber-100/80 text-amber-900 border-amber-300'
+                                : batch.isBulk
+                                ? 'bg-teal-100/80 text-teal-900 border-teal-300'
+                                : 'bg-blue-100/80 text-blue-900 border-blue-300'
+                            }`}>
+                              {batch.isSlot ? `Slot Request: ${batch.batchKey}` : batch.isBulk ? `Cohort Batch: ${batch.batchKey}` : 'Master Roster'}
                             </span>
+                            <h4 className="font-display font-extrabold text-sm text-slate-900">
+                              {batch.batchTitle}
+                            </h4>
                           </div>
-
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
-                                batch.isSlot
-                                  ? 'bg-amber-100/80 text-amber-900 border-amber-300'
-                                  : batch.isBulk
-                                  ? 'bg-teal-100/80 text-teal-900 border-teal-300'
-                                  : 'bg-blue-100/80 text-blue-900 border-blue-300'
-                              }`}>
-                                {batch.isSlot ? `Slot Request: ${batch.batchKey}` : batch.isBulk ? `Cohort Batch: ${batch.batchKey}` : 'Master Roster'}
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {batch.requests.length} completed examination{batch.requests.length > 1 ? 's' : ''} ready for billing
+                            {selectedInBatch > 0 && (
+                              <span className="font-bold text-primary ml-1.5">
+                                &bull; {selectedInBatch} of {batch.requests.length} selected for invoice
                               </span>
-
-                              <h4 className="font-display font-extrabold text-sm text-slate-900">
-                                {batch.batchTitle}
-                              </h4>
-                            </div>
-
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {batch.requests.length} completed examination{batch.requests.length > 1 ? 's' : ''} ready for billing
-                              {selectedInBatch > 0 && (
-                                <span className="font-bold text-primary ml-1.5">
-                                  &bull; {selectedInBatch} of {batch.requests.length} selected for invoice
-                                </span>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Right: Subtotal + Actions + Expand Toggle */}
-                        <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
-                          {/* Financial Subtotal for this Batch */}
-                          <div className="text-left md:text-right">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Batch Total (incl. 15% VAT)
-                            </div>
-                            <div className="font-mono font-extrabold text-sm text-slate-900">
-                              SAR {batch.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </div>
-                            <div className="text-[10.5px] text-slate-500 font-mono">
-                              Subtotal: SAR {batch.totalSubtotal.toFixed(2)} + VAT: SAR {batch.totalVat.toFixed(2)}
-                            </div>
-                          </div>
-
-                          {/* Quick Bill Action */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setBillableRequests(batchIds);
-                              setInvoiceNo(`${currentClinic.code || 'BAK'}-${batch.batchKey}-${String(Math.floor(100 + Math.random() * 900))}`);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-200/80 border border-slate-300 text-slate-700 text-xs font-bold transition-colors cursor-pointer shadow-2xs whitespace-nowrap hidden sm:inline-flex items-center gap-1"
-                            title="Select only this batch and set invoice reference"
-                          >
-                            <span className="material-symbols-outlined text-[15px] text-secondary">flash_on</span>
-                            <span>Bill Only This Batch</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleInvoiceBatchExpand(batch.batchKey);
-                            }}
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors"
-                          >
-                            <span className="material-symbols-outlined text-[20px]">
-                              {isExpanded ? 'expand_less' : 'expand_more'}
-                            </span>
-                          </button>
+                            )}
+                          </p>
                         </div>
                       </div>
 
-                      {/* BATCH CANDIDATE TABLE (WHEN EXPANDED) */}
-                      {isExpanded && (
-                        <div className="border-t border-slate-100 overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50/80 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-100">
-                              <tr>
-                                <th className="py-2.5 px-3.5 w-10">Select</th>
-                                <th className="py-2.5 px-3.5">Request ID</th>
-                                <th className="py-2.5 px-3.5">Candidate Details</th>
-                                <th className="py-2.5 px-3.5">Clinic Tested</th>
-                                <th className="py-2.5 px-3.5">Department</th>
-                                <th className="py-2.5 px-3.5">Screening Protocol</th>
-                                <th className="py-2.5 px-3.5 text-right">Contract Rate</th>
-                                <th className="py-2.5 px-3.5 text-center">Outcome</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 font-medium">
-                              {batch.requests.map((r: any) => {
-                                const isSelected = billableRequests.includes(r.id);
-                                const rate = getCandidateRate(r);
-
-                                return (
-                                  <tr
-                                    key={r.id}
-                                    onClick={() => {
-                                      if (isSelected) {
-                                        setBillableRequests(billableRequests.filter(id => id !== r.id));
-                                      } else {
-                                        setBillableRequests([...billableRequests, r.id]);
-                                      }
-                                    }}
-                                    className={`transition-colors cursor-pointer ${
-                                      isSelected ? 'bg-primary/5 hover:bg-primary/10' : 'hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    <td className="py-2.5 px-3.5">
-                                      <input
-                                        type="checkbox"
-                                        checked={isSelected}
-                                        onChange={() => {}}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="h-4 w-4 rounded accent-primary cursor-pointer"
-                                      />
-                                    </td>
-                                    <td className="py-2.5 px-3.5 font-mono font-extrabold text-slate-900">
-                                      {r.id}
-                                    </td>
-                                    <td className="py-2.5 px-3.5">
-                                      <div className="font-bold text-slate-900">{r.employee?.name || 'Worker'}</div>
-                                      <div className="text-[11px] font-mono text-slate-400">
-                                        SAP: {r.employee?.employeeNo} &bull; Iqama: {r.employee?.iqamaId || '—'}
-                                      </div>
-                                    </td>
-                                    <td className="py-2.5 px-3.5">
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                                        <span className="material-symbols-outlined text-[12px] text-slate-400">local_hospital</span>
-                                        {r.vendor?.code || r.vendorId || currentClinic.code}
-                                      </span>
-                                    </td>
-                                    <td className="py-2.5 px-3.5 text-slate-600">
-                                      {r.department || r.employee?.department || 'Operations'}
-                                    </td>
-                                    <td className="py-2.5 px-3.5 font-semibold text-slate-800">
-                                      {r.test?.name || 'Occupational Medical Examination'}
-                                    </td>
-                                    <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-slate-900">
-                                      SAR {rate.toFixed(2)}
-                                    </td>
-                                    <td className="py-2.5 px-3.5 text-center">
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                        <span className="material-symbols-outlined text-[13px] text-emerald-600">check_circle</span>
-                                        <span>FIT (ISSUED)</span>
-                                      </span>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
+                      <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+                        <div className="text-left md:text-right">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Batch Total (incl. 15% VAT)
+                          </div>
+                          <div className="font-mono font-extrabold text-sm text-slate-900">
+                            SAR {batch.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 font-mono">
+                            Subtotal: SAR {batch.totalSubtotal.toFixed(2)} + VAT: SAR {batch.totalVat.toFixed(2)}
+                          </div>
                         </div>
-                      )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBillableRequests(batchIds);
+                            setInvoiceNo(`${currentClinic.code || 'BAK'}-${batch.batchKey}-${String(Math.floor(100 + Math.random() * 900))}`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold transition-colors cursor-pointer shadow-2xs whitespace-nowrap inline-flex items-center gap-1"
+                        >
+                          <span className="material-symbols-outlined text-[15px] text-secondary">flash_on</span>
+                          <span>Bill Only This Batch</span>
+                        </button>
+                      </div>
                     </div>
-                  );
-                  })}
-                  <InfiniteScrollSentinel
-                    hasMore={invoiceBatchSlice.hasMore}
-                    onLoadMore={invoiceBatchSlice.loadMore}
-                    visibleCount={invoiceBatchSlice.visibleCount}
-                    totalCount={invoiceBatchSlice.totalCount}
-                    itemLabel="batches"
-                  />
-                </>
-              )}
-            </div>
-          )}
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50/80 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-100">
+                          <tr>
+                            <th className="py-2.5 px-3.5 w-10">Select</th>
+                            <th className="py-2.5 px-3.5">Request ID</th>
+                            <th className="py-2.5 px-3.5">Candidate Details</th>
+                            <th className="py-2.5 px-3.5">Clinic Tested</th>
+                            <th className="py-2.5 px-3.5">Department</th>
+                            <th className="py-2.5 px-3.5">Screening Protocol</th>
+                            <th className="py-2.5 px-3.5 text-right">Contract Rate</th>
+                            <th className="py-2.5 px-3.5 text-center">Outcome</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-medium">
+                          {batch.requests.map((r: any) => {
+                            const isSelected = billableRequests.includes(r.id);
+                            const rate = getCandidateRate(r);
+
+                            return (
+                              <tr
+                                key={r.id}
+                                onClick={() => {
+                                  if (isSelected) {
+                                    setBillableRequests(billableRequests.filter(id => id !== r.id));
+                                  } else {
+                                    setBillableRequests([...billableRequests, r.id]);
+                                  }
+                                }}
+                                className={`transition-colors cursor-pointer ${
+                                  isSelected ? 'bg-primary/5 hover:bg-primary/10' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <td className="py-2.5 px-3.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => {}}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="h-4 w-4 rounded accent-primary cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono font-extrabold text-slate-900">
+                                  {r.id}
+                                </td>
+                                <td className="py-2.5 px-3.5">
+                                  <div className="font-bold text-slate-900">{r.employee?.name || 'Worker'}</div>
+                                  <div className="text-[11px] font-mono text-slate-400">
+                                    SAP: {r.employee?.employeeNo} &bull; Iqama: {r.employee?.iqamaId || '—'}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                    <span className="material-symbols-outlined text-[12px] text-slate-400">local_hospital</span>
+                                    {r.vendor?.code || r.vendorId || currentClinic.code}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3.5 text-slate-600">
+                                  {r.department || r.employee?.department || 'Operations'}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-semibold text-slate-800">
+                                  {r.test?.name || 'Occupational Medical Examination'}
+                                </td>
+                                <td className="py-2.5 px-3.5 text-right font-mono font-extrabold text-slate-900">
+                                  SAR {rate.toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3.5 text-center">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    <span className="material-symbols-outlined text-[13px] text-emerald-600">check_circle</span>
+                                    <span>FIT (ISSUED)</span>
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div className="pt-1">
+                {filteredBillableBatches.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                    <span className="material-symbols-outlined text-[32px] text-slate-300 mb-1">inventory_2</span>
+                    <p className="text-xs font-semibold text-slate-600">No completed examinations match the search criteria.</p>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[10.5px] uppercase font-bold text-slate-500">
+                            <th className="py-2.5 px-3.5 w-10">Select</th>
+                            <th className="py-2.5 px-3.5">Batch / Slot ID</th>
+                            <th className="py-2.5 px-3">Title &amp; Type</th>
+                            <th className="py-2.5 px-3 text-center">Candidates Ready</th>
+                            <th className="py-2.5 px-3 text-center">Selected</th>
+                            <th className="py-2.5 px-3 text-right">Batch Total (incl. 15% VAT)</th>
+                            <th className="py-2.5 px-3.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {invoiceBatchSlice.visibleItems.map((batch) => {
+                            const selectedInBatch = batch.requests.filter(r => billableRequests.includes(r.id)).length;
+                            const isAllSelected = selectedInBatch === batch.requests.length && batch.requests.length > 0;
+                            const isPartial = selectedInBatch > 0 && selectedInBatch < batch.requests.length;
+
+                            return (
+                              <tr
+                                key={batch.batchKey}
+                                onClick={() => setOpenedInvoiceBatchKey(batch.batchKey)}
+                                className={`hover:bg-[#FFF3EA]/50 cursor-pointer transition-colors group ${
+                                  selectedInBatch > 0 ? 'bg-primary/5' : ''
+                                }`}
+                              >
+                                <td className="py-3 px-3.5" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isAllSelected}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = isPartial;
+                                    }}
+                                    onChange={() => handleToggleBatchRequests(batch.requests)}
+                                    className="h-4 w-4 rounded accent-primary cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-3 px-3.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-mono text-[11.5px] font-extrabold text-primary bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                                      {batch.batchKey}
+                                    </span>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                      batch.isSlot
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : batch.isBulk
+                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                        : 'bg-blue-50 text-blue-800 border-blue-200'
+                                    }`}>
+                                      {batch.isSlot ? 'Slot' : batch.isBulk ? 'Batch' : 'Roster'}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3">
+                                  <div className="font-bold text-slate-900 group-hover:text-secondary transition-colors">
+                                    {batch.batchTitle}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Subtotal: SAR {batch.totalSubtotal.toFixed(2)} + VAT: SAR {batch.totalVat.toFixed(2)}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3 text-center font-mono font-bold text-slate-800">
+                                  {batch.requests.length}
+                                </td>
+                                <td className="py-3 px-3 text-center">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                                    selectedInBatch > 0
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-slate-100 text-slate-500'
+                                  }`}>
+                                    {selectedInBatch} / {batch.requests.length}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-3 text-right font-mono font-extrabold text-slate-900 whitespace-nowrap">
+                                  SAR {batch.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="py-3 px-3.5 text-right">
+                                  <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 group-hover:bg-secondary text-slate-700 group-hover:text-white font-semibold text-xs transition-colors whitespace-nowrap">
+                                    <span>Open</span>
+                                    <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <InfiniteScrollSentinel
+                      hasMore={invoiceBatchSlice.hasMore}
+                      onLoadMore={invoiceBatchSlice.loadMore}
+                      visibleCount={invoiceBatchSlice.visibleCount}
+                      totalCount={invoiceBatchSlice.totalCount}
+                      itemLabel="batches"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* ============================================================== */}
           {/* VIEW 2: FLAT LIST TABLE (FOR CLASSIC AUDIT / QUICK INSPECTION) */}

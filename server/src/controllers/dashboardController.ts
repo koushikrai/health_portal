@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import prisma from '../prisma';
+import { SettingsRepository } from '../repositories/settingsRepository';
 import { EmployeeRepository } from '../repositories/employeeRepository';
 import { RequestRepository } from '../repositories/requestRepository';
 import { ReportRepository } from '../repositories/reportRepository';
@@ -8,47 +8,21 @@ import { InvoiceRepository } from '../repositories/invoiceRepository';
 import { UserRepository } from '../repositories/userRepository';
 import { AuditRepository } from '../repositories/auditRepository';
 import { MasterRepository } from '../repositories/masterRepository';
+import { safeErrorMessage } from '../config';
 
 export class DashboardController {
   static async getHealth(req: Request, res: Response) {
     try {
-      const dbStart = Date.now();
-      const [empCount, reqCount, repCount, venCount, invCount, usrCount, logCount] = await Promise.all([
-        EmployeeRepository.countAll(),
-        RequestRepository.count(),
-        ReportRepository.count(),
-        VendorRepository.count(),
-        InvoiceRepository.count(),
-        UserRepository.count(),
-        AuditRepository.count()
-      ]);
-      const dbLatencyMs = Date.now() - dbStart;
-
+      await EmployeeRepository.countAll();
       return res.json({
         status: 'ONLINE',
-        tier: '3-Tier Production Architecture Active',
-        gateway: 'Local Express Server (Port 5000)',
-        database: {
-          engine: 'PostgreSQL (Neon Serverless)',
-          connection: 'HEALTHY',
-          latencyMs: `${dbLatencyMs}ms`
-        },
-        records: {
-          employees: empCount,
-          requests: reqCount,
-          reports: repCount,
-          clinics: venCount,
-          invoices: invCount,
-          users: usrCount,
-          auditLogs: logCount
-        },
-        uptime: Math.round(process.uptime()),
+        service: 'Expertise Medical Clearance Portal API',
         timestamp: new Date().toISOString()
       });
     } catch (e: any) {
       return res.status(500).json({
         status: 'DEGRADED',
-        error: e.message,
+        error: safeErrorMessage(e),
         timestamp: new Date().toISOString()
       });
     }
@@ -186,38 +160,14 @@ export class DashboardController {
         };
       });
 
-      // 5. Real-Time Executive Dashboard Analytics
-      const [
+      // 5. Real-Time Executive Dashboard Analytics via Data Tier
+      const {
         cancelledRequests,
         slotRequests,
         reportsWithDetails,
         activeVendors,
         allMedicalRequests
-      ] = await Promise.all([
-        prisma.medicalRequest.count({ where: { status: { in: ['CANCELLED', 'REJECTED'] } } }),
-        prisma.slotRequest.findMany({ include: { allocations: true }, orderBy: { createdAt: 'desc' } }),
-        prisma.medicalReport.findMany({
-          select: {
-            id: true,
-            testDate: true,
-            createdAt: true,
-            vendorId: true,
-            vendor: { select: { id: true, name: true, code: true } },
-            request: { select: { id: true, createdAt: true, department: true } }
-          }
-        }),
-        prisma.vendor.findMany({
-          where: { isActive: true },
-          include: {
-            requests: { select: { id: true, status: true, createdAt: true } },
-            reports: { select: { id: true, testDate: true, createdAt: true, requestId: true } },
-            slots: true
-          }
-        }),
-        prisma.medicalRequest.findMany({
-          select: { department: true, status: true }
-        })
-      ]);
+      } = await SettingsRepository.getExecutiveDashboardBundle();
 
       const totalSlotsRequested = slotRequests.reduce((sum, s) => sum + s.requestedSlots, 0);
       const totalSlotsAllocated = slotRequests.reduce((sum, s) => sum + s.allocatedSlots, 0);
@@ -447,7 +397,7 @@ export class DashboardController {
         clinicWorkload
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

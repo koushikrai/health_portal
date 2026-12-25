@@ -24,6 +24,7 @@ export const config = {
   port: process.env.PORT || 5000,
   jwtSecret: JWT_SECRET || 'ecc-dev-only-jwt-secret-do-not-use-in-production-32ch',
   isProduction,
+  enableRoleSwitcher: process.env.ENABLE_ROLE_SWITCHER !== 'false',
   // Never default to wildcard `true` with credentials enabled
   corsOrigins: rawCorsOrigins && rawCorsOrigins.length > 0
     ? rawCorsOrigins

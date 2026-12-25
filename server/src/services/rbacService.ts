@@ -1,5 +1,4 @@
-import fs from 'fs';
-import path from 'path';
+import { SettingsRepository } from '../repositories/settingsRepository';
 
 export type RbacRole = 'HR' | 'REQUESTER' | 'CENTRAL' | 'CLINIC' | 'FINANCE' | 'ADMIN';
 
@@ -14,6 +13,8 @@ export interface RbacMatrixState {
   updatedAt: string;
   updatedBy: string;
 }
+
+const CONFIG_KEY = 'CONFIG_RBAC_MATRIX';
 
 export const RBAC_MODULES: RbacModuleDef[] = [
   { id: 'dashboard', label: 'Executive KPI Dashboard', description: 'Role-specific KPI telemetry and operational dashboards' },
@@ -49,9 +50,6 @@ export const DEFAULT_RBAC_MATRIX: Record<string, Record<RbacRole, boolean>> = {
   admin:            { HR: false, REQUESTER: false, CENTRAL: false, CLINIC: false, FINANCE: false, ADMIN: true }
 };
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const RBAC_FILE = path.join(DATA_DIR, 'rbac_matrix.json');
-
 function cloneDefaults(): Record<string, Record<RbacRole, boolean>> {
   const out: Record<string, Record<RbacRole, boolean>> = {};
   for (const mod of RBAC_MODULES) {
@@ -60,100 +58,89 @@ function cloneDefaults(): Record<string, Record<RbacRole, boolean>> {
   return out;
 }
 
-function readState(): RbacMatrixState {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (!fs.existsSync(RBAC_FILE)) {
-      const initial: RbacMatrixState = {
-        matrix: cloneDefaults(),
-        updatedAt: new Date().toISOString(),
-        updatedBy: 'System Default'
-      };
-      fs.writeFileSync(RBAC_FILE, JSON.stringify(initial, null, 2), 'utf-8');
-      return initial;
-    }
-    const parsed = JSON.parse(fs.readFileSync(RBAC_FILE, 'utf-8'));
-    const merged = cloneDefaults();
-    if (parsed?.matrix && typeof parsed.matrix === 'object') {
-      for (const mod of RBAC_MODULES) {
-        if (parsed.matrix[mod.id]) {
-          merged[mod.id] = {
-            HR: Boolean(parsed.matrix[mod.id].HR),
-            REQUESTER: Boolean(parsed.matrix[mod.id].REQUESTER),
-            CENTRAL: Boolean(parsed.matrix[mod.id].CENTRAL),
-            CLINIC: Boolean(parsed.matrix[mod.id].CLINIC),
-            FINANCE: Boolean(parsed.matrix[mod.id].FINANCE),
-            ADMIN: true // Admin always retains full access to prevent lockout
-          };
-        }
-      }
-    }
-    return {
-      matrix: merged,
-      updatedAt: parsed?.updatedAt || new Date().toISOString(),
-      updatedBy: parsed?.updatedBy || 'System Administrator'
-    };
-  } catch (err) {
-    console.error('Error reading rbac_matrix.json, falling back to defaults:', err);
-    return {
-      matrix: cloneDefaults(),
-      updatedAt: new Date().toISOString(),
-      updatedBy: 'System Default'
-    };
-  }
+let cachedState: RbacMatrixState = {
+  matrix: cloneDefaults(),
+  updatedAt: new Date().toISOString(),
+  updatedBy: 'System Default'
+};
+
+function persistToDb(state: RbacMatrixState): void {
+  SettingsRepository.saveJsonConfig(CONFIG_KEY, state, state.updatedBy).catch((err) => {
+    console.error('[RbacService] Failed to persist RBAC matrix to PostgreSQL:', err?.message || err);
+  });
 }
 
 export class RbacService {
+  static async hydrateFromDb(): Promise<void> {
+    try {
+      const saved = await SettingsRepository.getJsonConfig<RbacMatrixState>(CONFIG_KEY);
+      if (saved?.matrix && typeof saved.matrix === 'object') {
+        const merged = cloneDefaults();
+        for (const mod of RBAC_MODULES) {
+          if (saved.matrix[mod.id]) {
+            merged[mod.id] = {
+              HR: Boolean(saved.matrix[mod.id].HR),
+              REQUESTER: Boolean(saved.matrix[mod.id].REQUESTER),
+              CENTRAL: Boolean(saved.matrix[mod.id].CENTRAL),
+              CLINIC: Boolean(saved.matrix[mod.id].CLINIC),
+              FINANCE: Boolean(saved.matrix[mod.id].FINANCE),
+              ADMIN: true
+            };
+          }
+        }
+        cachedState = {
+          matrix: merged,
+          updatedAt: saved.updatedAt || new Date().toISOString(),
+          updatedBy: saved.updatedBy || 'System Administrator'
+        };
+      } else {
+        await SettingsRepository.saveJsonConfig(CONFIG_KEY, cachedState, 'System Default');
+      }
+    } catch (err: any) {
+      console.warn('[RbacService] DB hydration fallback to defaults:', err?.message || err);
+    }
+  }
+
   static getMatrix(): RbacMatrixState & { modules: RbacModuleDef[] } {
-    const state = readState();
-    return { ...state, modules: RBAC_MODULES };
+    return { ...cachedState, modules: RBAC_MODULES };
   }
 
   static updateMatrix(
     incoming: Record<string, Partial<Record<RbacRole, boolean>>>,
     updatedBy: string
   ): RbacMatrixState & { modules: RbacModuleDef[] } {
-    const current = readState();
-    const nextMatrix = { ...current.matrix };
+    const nextMatrix = { ...cachedState.matrix };
 
     for (const mod of RBAC_MODULES) {
       if (incoming[mod.id]) {
         nextMatrix[mod.id] = {
-          HR: incoming[mod.id].HR !== undefined ? Boolean(incoming[mod.id].HR) : current.matrix[mod.id].HR,
-          REQUESTER: incoming[mod.id].REQUESTER !== undefined ? Boolean(incoming[mod.id].REQUESTER) : current.matrix[mod.id].REQUESTER,
-          CENTRAL: incoming[mod.id].CENTRAL !== undefined ? Boolean(incoming[mod.id].CENTRAL) : current.matrix[mod.id].CENTRAL,
-          CLINIC: incoming[mod.id].CLINIC !== undefined ? Boolean(incoming[mod.id].CLINIC) : current.matrix[mod.id].CLINIC,
-          FINANCE: incoming[mod.id].FINANCE !== undefined ? Boolean(incoming[mod.id].FINANCE) : current.matrix[mod.id].FINANCE,
-          ADMIN: true // Always locked true
+          HR: incoming[mod.id].HR !== undefined ? Boolean(incoming[mod.id].HR) : cachedState.matrix[mod.id].HR,
+          REQUESTER: incoming[mod.id].REQUESTER !== undefined ? Boolean(incoming[mod.id].REQUESTER) : cachedState.matrix[mod.id].REQUESTER,
+          CENTRAL: incoming[mod.id].CENTRAL !== undefined ? Boolean(incoming[mod.id].CENTRAL) : cachedState.matrix[mod.id].CENTRAL,
+          CLINIC: incoming[mod.id].CLINIC !== undefined ? Boolean(incoming[mod.id].CLINIC) : cachedState.matrix[mod.id].CLINIC,
+          FINANCE: incoming[mod.id].FINANCE !== undefined ? Boolean(incoming[mod.id].FINANCE) : cachedState.matrix[mod.id].FINANCE,
+          ADMIN: true
         };
       }
     }
 
-    const nextState: RbacMatrixState = {
+    cachedState = {
       matrix: nextMatrix,
       updatedAt: new Date().toISOString(),
       updatedBy
     };
 
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(RBAC_FILE, JSON.stringify(nextState, null, 2), 'utf-8');
-    return { ...nextState, modules: RBAC_MODULES };
+    persistToDb(cachedState);
+    return { ...cachedState, modules: RBAC_MODULES };
   }
 
   static resetDefaults(updatedBy: string): RbacMatrixState & { modules: RbacModuleDef[] } {
-    const nextState: RbacMatrixState = {
+    cachedState = {
       matrix: cloneDefaults(),
       updatedAt: new Date().toISOString(),
       updatedBy
     };
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(RBAC_FILE, JSON.stringify(nextState, null, 2), 'utf-8');
-    return { ...nextState, modules: RBAC_MODULES };
+    persistToDb(cachedState);
+    return { ...cachedState, modules: RBAC_MODULES };
   }
 }

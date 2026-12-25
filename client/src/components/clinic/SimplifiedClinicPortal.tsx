@@ -199,18 +199,12 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
         setId = `SET-${r.test.code}`;
       }
 
-      // Company / Plant extraction
-      let co = 'Gulf Petrochem Co.';
-      if (r.test?.name?.toLowerCase().includes('sadara')) co = 'Sadara Chemical Co.';
-      else if (r.test?.name?.toLowerCase().includes('petrokemya')) co = 'PetroKemya Co.';
-      else if (r.test?.name?.toLowerCase().includes('hadeed')) co = 'Saudi Build Group';
-      else if (r.test?.name?.toLowerCase().includes('saipem')) co = 'Eastern Logistics';
-      else if (r.test?.name?.toLowerCase().includes('iqama')) co = 'Gulf Petrochem Co.';
-      else if (r.employee?.division) co = r.employee.division;
-
-      // Extract site if in note
-      const siteMatch = typeof r.note === 'string' ? r.note.match(/\[Site:\s*([^\]]+)\]/) : null;
-      if (siteMatch) co = siteMatch[1];
+      // Company / Cost Center / Division extraction from real DB fields
+      let co = r.employee?.division || r.department || 'Expertise Operations';
+      if (typeof r.note === 'string') {
+        const ccMatch = r.note.match(/\[(?:Cost Center(?:\s*\/\s*Project ID)?|Project ID|Site):\s*([^\]]+)\]/i);
+        if (ccMatch?.[1]) co = ccMatch[1].trim();
+      }
 
       // Test type & tests
       const testName = r.test?.name || 'Annual fitness';
@@ -227,9 +221,9 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
         ? r.needByDate.slice(0, 10)
         : r.apptDate
         ? r.apptDate.slice(0, 10)
-        : '2026-12-04';
+        : '';
 
-      const sent = r.createdAt ? r.createdAt.slice(0, 10) : '2026-11-20';
+      const sent = r.createdAt ? r.createdAt.slice(0, 10) : '';
 
       if (!setMap[setId]) {
         setMap[setId] = {
@@ -319,100 +313,14 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
       });
     });
 
-    const list = Object.values(setMap);
-
-    // If clinic has no DB sets, provide sample sets from the HTML prototype
-    if (list.length === 0) {
-      const names = [
-        'Omar Al-Harbi',
-        'Sara Khan',
-        'Faisal Mutairi',
-        'Priya Nair',
-        'Ahmed Yousef',
-        'Lina Haddad',
-        'Rashid Qahtani',
-        'Maria Santos',
-        'Khalid Dosari',
-        'Noura Otaibi',
-        'Daniel Brooks',
-        'Hassan Zahrani'
-      ];
-      let n = 0;
-      const mk = (c: string, t: string[]): SetCandidate => ({
-        id: `${c}-${1000 + n}`,
-        name: names[n % 12],
-        eid: `${c}-${1000 + n++}`,
-        iqama: `239${Math.floor(1000000 + Math.random() * 9000000)}`,
-        dept: ['Operations', 'Field', 'HR', 'Drilling'][n % 4],
-        company: 'Gulf Petrochem Co.',
-        tests: t,
-        res: {},
-        fit: '',
-        notes: '',
-        pdf: null,
-        done: null
-      });
-
-      const s1: RequestSet = {
-        id: 'MS-2041',
-        co: 'Gulf Petrochem Co.',
-        due: '2026-12-04',
-        sent: '2026-11-26',
-        type: 'Annual fitness',
-        tests: ['vis', 'aud', 'cxr', 'bld', 'bp'],
-        emps: []
-      };
-      const s2: RequestSet = {
-        id: 'MS-2043',
-        co: 'Eastern Logistics',
-        due: '2026-12-09',
-        sent: '2026-11-28',
-        type: 'Pre-employment',
-        tests: ['bld', 'uri', 'cxr', 'bp'],
-        emps: []
-      };
-      const s3: RequestSet = {
-        id: 'MS-2038',
-        co: 'Saudi Build Group',
-        due: '2026-11-29',
-        sent: '2026-11-20',
-        type: 'Site safety',
-        tests: ['vis', 'aud', 'spi', 'bp'],
-        emps: []
-      };
-
-      s1.emps = [0, 1, 2, 3, 4].map(() => mk('GP', s1.tests));
-      s2.emps = [0, 1, 2, 3].map(() => mk('EL', s2.tests));
-      s3.emps = [0, 1, 2].map(() => mk('SB', s3.tests));
-
-      // Seed progress matching HTML
-      s1.emps[0].tests.forEach((t) => {
-        s1.emps[0].res[t] = { v: t === 'bp' ? '122/80' : 'OK', o: 'Normal' };
-      });
-      s1.emps[0].fit = 'Fit';
-      s1.emps[0].pdf = { name: 'GP-1000_report.pdf', url: '' };
-      s1.emps[0].done = DEFAULT_TODAY;
-      s1.emps[1].res.vis = { v: '6/9', o: 'Abnormal' };
-
-      s3.emps.forEach((x, i) => {
-        x.tests.forEach((t) => {
-          x.res[t] = { v: 'OK', o: i === 1 && t === 'aud' ? 'Abnormal' : 'Normal' };
-        });
-        x.fit = i === 1 ? 'Fit with restrictions' : 'Fit';
-        x.pdf = { name: `${x.eid}_report.pdf`, url: '' };
-        x.done = '2026-11-28';
-      });
-
-      return [s1, s2, s3];
-    }
-
-    return list;
+    return Object.values(setMap);
   }, [requests]);
 
-  // Helper stats matching HTML
+  // Helper stats
   const st = (e: SetCandidate) => (e.done ? 'Completed' : Object.keys(e.res).length ? 'Progress' : 'Pending');
   const sl = (s: string) => ({ Completed: 'Completed', Progress: 'In progress', Pending: 'Pending' }[s] || s);
   const fmt = (d: string) => {
+    if (!d) return '—';
     try {
       return new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     } catch {
@@ -721,9 +629,6 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                     {currentClinic.code}
                   </span>
                 </div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  {currentClinic.city} · Clinic ID {currentClinic.clinicId}
-                </div>
               </div>
             </div>
 
@@ -772,15 +677,15 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                 <span>Bulk Download PDFs</span>
               </button>
 
-              {/* Advanced View Button */}
+              {/* Invoice Clearance Button */}
               {onSwitchToAdvanced && (
                 <button
                   type="button"
                   onClick={onSwitchToAdvanced}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-secondary/30 bg-[#FFF3EA] hover:bg-secondary text-[#9A4603] hover:text-white font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
                 >
-                  <span className="material-symbols-outlined text-[16px]">tune</span>
-                  <span>Advanced View</span>
+                  <span className="material-symbols-outlined text-[16px]">receipt_long</span>
+                  <span>Invoice Clearance</span>
                 </button>
               )}
             </div>

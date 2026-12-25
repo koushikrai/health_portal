@@ -380,28 +380,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab, u
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEF1F4]">
-              {(exec?.clinicPerformance || [
-                { name: 'Arrazi Medical Center', code: 'ARZ', capacity: 80, booked: 61, completion: '49%', avgResultTime: '2.4 days', status: 'At risk', statusClass: 'bg-[#FDECD6] text-[#7A3A05]' },
-                { name: 'Badr Al Khaleej Polyclinic Co.', code: 'BAK', capacity: 25, booked: 53, completion: '68%', avgResultTime: '2.4 days', status: 'On track', statusClass: 'bg-[#D8F0E3] text-[#0B5132]' },
-                { name: 'Dina Medical Center', code: 'DINA', capacity: 50, booked: 37, completion: '78%', avgResultTime: '2.4 days', status: 'On track', statusClass: 'bg-[#D8F0E3] text-[#0B5132]' },
-                { name: 'Gulf Asian Medical Centre', code: 'GAMC', capacity: 75, booked: 28, completion: '93%', avgResultTime: '2.4 days', status: 'On track', statusClass: 'bg-[#D8F0E3] text-[#0B5132]' },
-                { name: 'Jubail Medical Center', code: 'JMC', capacity: 40, booked: 42, completion: '67%', avgResultTime: '2.4 days', status: 'On track', statusClass: 'bg-[#D8F0E3] text-[#0B5132]' }
-              ]).map((c: any) => (
-                <tr key={c.id || c.code} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="py-3 px-3 font-semibold text-[#1B2430]">
-                    {c.name} <span className="text-[#5A6472] font-normal text-xs">({c.code})</span>
-                  </td>
-                  <td className="py-3 px-3 text-[#5A6472]">{c.capacity}</td>
-                  <td className="py-3 px-3 text-[#1B2430] font-medium">{c.booked}</td>
-                  <td className="py-3 px-3 text-[#1B2430] font-medium">{c.completion}</td>
-                  <td className="py-3 px-3 text-[#5A6472]">{c.avgResultTime}</td>
-                  <td className="py-3 px-3 text-right">
-                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${c.statusClass}`}>
-                      {c.status}
-                    </span>
+              {(!exec?.clinicPerformance || exec.clinicPerformance.length === 0) ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-xs text-[#5A6472]">
+                    No accredited clinic activity recorded yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                exec.clinicPerformance.map((c: any) => (
+                  <tr key={c.id || c.code} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-3 font-semibold text-[#1B2430]">
+                      {c.name} <span className="text-[#5A6472] font-normal text-xs">({c.code})</span>
+                    </td>
+                    <td className="py-3 px-3 text-[#5A6472]">{c.capacity}</td>
+                    <td className="py-3 px-3 text-[#1B2430] font-medium">{c.booked}</td>
+                    <td className="py-3 px-3 text-[#1B2430] font-medium">{c.completion}</td>
+                    <td className="py-3 px-3 text-[#5A6472]">{c.avgResultTime}</td>
+                    <td className="py-3 px-3 text-right">
+                      <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${c.statusClass}`}>
+                        {c.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

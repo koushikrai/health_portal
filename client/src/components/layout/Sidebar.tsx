@@ -14,6 +14,7 @@ interface SidebarProps {
   userRole: string;
   userName: string;
   allowedTabs?: string[];
+  canSwitchRole?: boolean;
   onSwitchRole: (role: string, vendorId?: string) => void;
   onLogout: () => void;
 }
@@ -24,6 +25,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userRole,
   userName,
   allowedTabs,
+  canSwitchRole = false,
   onSwitchRole,
   onLogout
 }) => {
@@ -120,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Footer: Active Role Switcher (Admin Impersonation) & Sign Out */}
       <div className="p-3 border-t border-slate-800/60 bg-[#080C17]">
-        {(userRole === 'ADMIN' || localStorage.getItem('ecc_real_role') === 'ADMIN') && (
+        {canSwitchRole && (
           <div className="bg-slate-900/80 border border-slate-800/80 rounded-xl p-2.5 mb-2">
             <div className="flex items-center justify-between mb-1.5 text-[10px] text-slate-400 uppercase font-semibold">
               <div className="flex items-center gap-1">

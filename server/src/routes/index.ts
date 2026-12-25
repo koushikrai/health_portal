@@ -9,7 +9,7 @@ import { InvoicesController } from '../controllers/invoicesController';
 import { AuditController } from '../controllers/auditController';
 import { AdminController } from '../controllers/adminController';
 import { SlotsController } from '../controllers/slotsController';
-import { authenticate, requireRole } from '../middlewares/auth';
+import { authenticate, requireRole, requireModuleAccess } from '../middlewares/auth';
 import { validateBody } from '../middlewares/validate';
 import {
   loginSchema,
@@ -62,7 +62,8 @@ router.post('/auth/login', validateBody(loginSchema), AuthController.login);
 router.post('/auth/reset-password', validateBody(resetPasswordSchema), AuthController.resetPassword);
 router.get('/auth/me', authenticate, AuthController.me);
 router.post('/auth/change-password', authenticate, validateBody(changePasswordSchema), AuthController.changePassword);
-router.post('/auth/switch-role', authenticate, requireRole([Role.ADMIN]), validateBody(switchRoleSchema), AuthController.switchRole);
+// Allow authenticated ADMIN or an impersonating ADMIN (verified in AuthController.switchRole) to switch roles
+router.post('/auth/switch-role', authenticate, validateBody(switchRoleSchema), AuthController.switchRole);
 
 // ==========================================
 // 2. Dashboard & KPI Analytics
@@ -115,7 +116,12 @@ router.get(
 // ==========================================
 // 5. Medical Clearance Requests & Triage
 // ==========================================
-router.get('/requests', authenticate, RequestsController.list);
+router.get(
+  '/requests',
+  authenticate,
+  requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.CLINIC, Role.FINANCE, Role.ADMIN]),
+  RequestsController.list
+);
 router.get(
   '/requests/batches',
   authenticate,
@@ -174,7 +180,12 @@ router.patch(
 // ==========================================
 // 6. Reports & Medical Fitness Certificates
 // ==========================================
-router.get('/reports', authenticate, ReportsController.list);
+router.get(
+  '/reports',
+  authenticate,
+  requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.CLINIC, Role.FINANCE, Role.ADMIN]),
+  ReportsController.list
+);
 router.get(
   '/clearance/workforce',
   authenticate,
@@ -201,8 +212,18 @@ router.get(
   requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.CLINIC, Role.FINANCE, Role.ADMIN]),
   ReportsController.bulkDownloadPdf
 );
-router.get('/reports/:id/certificate', authenticate, ReportsController.getCertificate);
-router.get('/reports/:id/file', authenticate, ReportsController.downloadReportFile);
+router.get(
+  '/reports/:id/certificate',
+  authenticate,
+  requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.CLINIC, Role.FINANCE, Role.ADMIN]),
+  ReportsController.getCertificate
+);
+router.get(
+  '/reports/:id/file',
+  authenticate,
+  requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.CLINIC, Role.FINANCE, Role.ADMIN]),
+  ReportsController.downloadReportFile
+);
 
 // ==========================================
 // 7. Finance Invoicing & 3-Way Match
@@ -224,12 +245,14 @@ router.get(
   '/invoices/:id/audit',
   authenticate,
   requireRole([Role.FINANCE]),
+  requireModuleAccess('finance'),
   InvoicesController.audit
 );
 router.post(
   '/invoices/:id/clear',
   authenticate,
   requireRole([Role.FINANCE]),
+  requireModuleAccess('finance'),
   validateBody(clearInvoiceSchema),
   InvoicesController.clear
 );
@@ -237,6 +260,7 @@ router.post(
   '/invoices/:id/reject',
   authenticate,
   requireRole([Role.FINANCE]),
+  requireModuleAccess('finance'),
   validateBody(rejectInvoiceSchema),
   InvoicesController.reject
 );

@@ -88,11 +88,19 @@ export class AuthController {
 
   static async switchRole(req: Request, res: Response) {
     try {
+      if (!config.enableRoleSwitcher) {
+        return res.status(403).json({ error: 'Role switching is disabled in this environment' });
+      }
       const isAllowed = req.user?.role === 'ADMIN' || !!(req.user as any)?.impersonatorId;
       if (!isAllowed) {
         return res.status(403).json({ error: 'Forbidden: Only administrators can switch roles' });
       }
       const adminId = (req.user as any)?.impersonatorId || req.user!.id;
+      // Always verify the underlying admin account is still active and holds ADMIN role
+      const verifiedAdmin = await UserRepository.findById(adminId);
+      if (!verifiedAdmin || !verifiedAdmin.isActive || verifiedAdmin.role !== Role.ADMIN) {
+        return res.status(403).json({ error: 'Forbidden: Active administrator account required' });
+      }
       const { targetRole, vendorId } = req.body;
 
       if (targetRole === 'ADMIN') {
@@ -169,8 +177,9 @@ export class AuthController {
       if (!currentPassword || !newPassword) {
         return res.status(400).json({ error: 'Current password and new password are required' });
       }
-      if (String(newPassword).length < 8) {
-        return res.status(400).json({ error: 'New password must be at least 8 characters' });
+      const pwdStr = String(newPassword);
+      if (pwdStr.length < 8 || !/[A-Z]/.test(pwdStr) || !/[a-z]/.test(pwdStr) || !/[0-9!@#$%^&*]/.test(pwdStr)) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters and include uppercase, lowercase, and a number or symbol' });
       }
 
       const user = await UserRepository.findById(req.user.id);
@@ -183,7 +192,7 @@ export class AuthController {
         return res.status(400).json({ error: 'Current password is incorrect' });
       }
 
-      const passwordHash = await bcrypt.hash(String(newPassword), 10);
+      const passwordHash = await bcrypt.hash(pwdStr, 12);
       await UserRepository.update(user.id, { passwordHash });
 
       await AuditService.log({
@@ -209,8 +218,9 @@ export class AuthController {
       if (!loginIdentifier || !currentPassword || !newPassword) {
         return res.status(400).json({ error: 'Email address, current password, and new password are required' });
       }
-      if (String(newPassword).length < 8) {
-        return res.status(400).json({ error: 'New password must be at least 8 characters' });
+      const pwdStr = String(newPassword);
+      if (pwdStr.length < 8 || !/[A-Z]/.test(pwdStr) || !/[a-z]/.test(pwdStr) || !/[0-9!@#$%^&*]/.test(pwdStr)) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters and include uppercase, lowercase, and a number or symbol' });
       }
 
       const user = await UserRepository.findByUsername(loginIdentifier);
@@ -223,7 +233,7 @@ export class AuthController {
         return res.status(401).json({ error: 'Invalid email address or current password' });
       }
 
-      const passwordHash = await bcrypt.hash(String(newPassword), 10);
+      const passwordHash = await bcrypt.hash(pwdStr, 12);
       await UserRepository.update(user.id, { passwordHash });
 
       await AuditService.log({

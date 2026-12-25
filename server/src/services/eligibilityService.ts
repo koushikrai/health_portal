@@ -1,5 +1,4 @@
-import prisma from '../prisma';
-import { RequestStatus } from '@prisma/client';
+import { SettingsRepository } from '../repositories/settingsRepository';
 
 export interface EligibilityResult {
   isEligible: boolean;
@@ -28,30 +27,14 @@ export interface EligibilityResult {
 
 export class EligibilityService {
   static async check(employeeId: string, testId: string): Promise<EligibilityResult> {
-    const test = await prisma.medicalTest.findUnique({
-      where: { id: testId }
-    });
+    const test = await SettingsRepository.findTestById(testId);
 
     if (!test) {
       throw new Error(`Invalid medical test ID: ${testId}`);
     }
 
     // 1. Check if employee already has an in-process / allocated / assigned request for this test
-    const activeRequest = await prisma.medicalRequest.findFirst({
-      where: {
-        employeeId,
-        testId,
-        status: {
-          in: [RequestStatus.WAITING, RequestStatus.SUBMITTED, RequestStatus.SCHEDULED]
-        }
-      },
-      orderBy: {
-        createdAt: 'desc'
-      },
-      include: {
-        vendor: true
-      }
-    });
+    const activeRequest = await SettingsRepository.findActiveRequestForEmployeeTest(employeeId, testId);
 
     if (activeRequest) {
       const stageDesc = activeRequest.vendor?.name
@@ -75,20 +58,8 @@ export class EligibilityService {
       };
     }
 
-    // 2. Find latest completed report for this employee & test
-    const latestReport = await prisma.medicalReport.findFirst({
-      where: {
-        employeeId,
-        testId,
-        result: 'FIT'
-      },
-      orderBy: {
-        testDate: 'desc'
-      },
-      include: {
-        vendor: true
-      }
-    });
+    // 2. Find latest completed report for this employee & test via Data Tier
+    const latestReport = await SettingsRepository.findLatestFitReportForEmployeeTest(employeeId, testId);
 
     if (!latestReport || !latestReport.validUntil) {
       return {

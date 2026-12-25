@@ -301,7 +301,7 @@ export class RequestsController {
       return res.json({ batches });
     } catch (e: any) {
       console.error('List batches error:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 

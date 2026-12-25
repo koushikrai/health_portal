@@ -1209,21 +1209,16 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                               .join('')
                               .toUpperCase();
 
-                            // Deterministic mock status for illustration matching mockup
-                            const statuses = ['Due for Renewal', 'Pending Mobilization', 'Ready to Schedule', 'Not Booked'];
-                            const statusLabel = statuses[index % statuses.length];
+                            // Real employee status from PostgreSQL Employee Master
+                            const statusLabel = emp.status === 'Active' ? 'Ready to Schedule' : (emp.status || 'Active');
                             const statusColor =
-                              statusLabel === 'Ready to Schedule'
+                              statusLabel === 'Ready to Schedule' || statusLabel === 'Active'
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : statusLabel === 'Due for Renewal'
-                                ? 'bg-amber-50 text-amber-900 border-amber-200'
-                                : statusLabel === 'Pending Mobilization'
-                                ? 'bg-orange-50 text-orange-900 border-orange-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200';
+                                : 'bg-amber-50 text-amber-900 border-amber-200';
 
                             // Assigned clinic target display
                             const defaultClinicName =
-                              clinicStats[0]?.vendorName || 'Ar Raji Medical (11 left)';
+                              clinicStats[0]?.vendorName || 'Auto-Assign';
 
                             return (
                               <tr
@@ -2126,7 +2121,7 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                         ) : (
                           <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-slate-600">
                             <div><span className="text-slate-400">Department:</span> {emp.department || '—'}</div>
-                            <div><span className="text-slate-400">Clinic:</span> {prev?.vendorName || 'Arrazi Medical Center'}</div>
+                            <div><span className="text-slate-400">Clinic:</span> {prev?.vendorName || 'Accredited Clinic'}</div>
                             <div><span className="text-slate-400">Certificate ID:</span> <span className="font-mono">{prev?.reportId || 'REP-ACTIVE'}</span></div>
                             <div><span className="text-slate-400">Valid Until:</span> <strong className="text-amber-900">{validDateStr}</strong></div>
                           </div>

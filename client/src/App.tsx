@@ -68,8 +68,9 @@ export function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [checkingAuth, setCheckingAuth] = useState<boolean>(true);
   const [userRole, setUserRole] = useState('HR');
-  const [userName, setUserName] = useState('Marcus Sterling');
+  const [userName, setUserName] = useState('');
   const [vendorId, setVendorId] = useState<string | null>(null);
+  const [canSwitchRole, setCanSwitchRole] = useState<boolean>(false);
   const [rbacMatrix, setRbacMatrix] = useState<Record<string, Record<string, boolean>> | null>(null);
 
   const loadRbacMatrix = async () => {
@@ -127,14 +128,9 @@ export function App() {
         setUserRole(res.data.user.role);
         setUserName(res.data.user.name);
         setVendorId(res.data.user.vendorId || null);
+        setCanSwitchRole(res.data.user.role === 'ADMIN' || Boolean(res.data.user.impersonatorId));
+        localStorage.removeItem('ecc_real_role');
         loadRbacMatrix();
-
-        const isRealAdmin = res.data.user.role === 'ADMIN' || !!res.data.user.impersonatorId;
-        if (isRealAdmin) {
-          localStorage.setItem('ecc_real_role', 'ADMIN');
-        } else {
-          localStorage.removeItem('ecc_real_role');
-        }
 
         const allowed = ROLE_CONFIGS[res.data.user.role]?.allowedTabs || ['dashboard'];
         if (currentPathSegment && !allowed.includes(currentPathSegment) && res.data.user.role !== 'ADMIN') {
@@ -157,13 +153,9 @@ export function App() {
     setUserRole(user.role);
     setUserName(user.name);
     setVendorId(user.vendorId || null);
+    setCanSwitchRole(user.role === 'ADMIN' || Boolean(user.impersonatorId));
+    localStorage.removeItem('ecc_real_role');
     loadRbacMatrix();
-    
-    if (user.role === 'ADMIN') {
-      localStorage.setItem('ecc_real_role', 'ADMIN');
-    } else {
-      localStorage.removeItem('ecc_real_role');
-    }
 
     // Auto-navigate to role's designated landing module with real URL update
     const targetDefault = ROLE_CONFIGS[user.role]?.defaultTab || 'dashboard';
@@ -176,6 +168,7 @@ export function App() {
     setIsAuthenticated(false);
     setUserName('');
     setVendorId(null);
+    setCanSwitchRole(false);
   };
 
   const handleSelectTab = (tabId: string) => {
@@ -190,6 +183,7 @@ export function App() {
         setUserRole(res.data.user.role);
         setUserName(res.data.user.name);
         setVendorId(res.data.user.vendorId || null);
+        setCanSwitchRole(res.data.user.role === 'ADMIN' || Boolean(res.data.user.impersonatorId));
 
         const allowed = ROLE_CONFIGS[res.data.user.role]?.allowedTabs || ['dashboard'];
         if (!allowed.includes(currentTab) && res.data.user.role !== 'ADMIN') {
@@ -260,6 +254,7 @@ export function App() {
         userRole={userRole}
         userName={userName}
         allowedTabs={allowedTabs}
+        canSwitchRole={canSwitchRole}
         onSwitchRole={handleSwitchRole}
         onLogout={handleLogout}
       />
@@ -270,6 +265,7 @@ export function App() {
           currentTabLabel={tabLabels[currentTab] || 'Dashboard'}
           userRole={userRole}
           userName={userName}
+          canSwitchRole={canSwitchRole}
           onSwitchRole={handleSwitchRole}
           onLogout={handleLogout}
           onNavigateToTab={handleSelectTab}

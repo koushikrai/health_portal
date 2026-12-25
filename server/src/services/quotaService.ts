@@ -1,28 +1,16 @@
-import prisma from '../prisma';
+import { SettingsRepository } from '../repositories/settingsRepository';
 
 export class QuotaService {
   static async getClinicCapacity(vendorId: string) {
     const now = new Date();
     
-    // Find active slot window
-    const activeSlot = await prisma.clinicSlot.findFirst({
-      where: {
-        vendorId,
-        startDate: { lte: now },
-        endDate: { gte: now }
-      },
-      orderBy: { createdAt: 'desc' }
-    });
+    // Find active slot window via Data Tier
+    const activeSlot = await SettingsRepository.findActiveClinicSlotWindow(vendorId, now);
 
     const totalCapacity = activeSlot ? activeSlot.totalCapacity : 50;
 
-    // Count open/scheduled requests assigned to this clinic
-    const assignedCount = await prisma.medicalRequest.count({
-      where: {
-        vendorId,
-        status: { in: ['SUBMITTED', 'SCHEDULED'] }
-      }
-    });
+    // Count open/scheduled requests assigned to this clinic via Data Tier
+    const assignedCount = await SettingsRepository.countOpenClinicRequests(vendorId);
 
     const availableSlots = Math.max(0, totalCapacity - assignedCount);
 
@@ -37,9 +25,7 @@ export class QuotaService {
   }
 
   static async getAllClinicsCapacity() {
-    const clinics = await prisma.vendor.findMany({
-      where: { isActive: true }
-    });
+    const clinics = await SettingsRepository.listActiveVendors();
 
     const capacities = await Promise.all(
       clinics.map(c => this.getClinicCapacity(c.id))

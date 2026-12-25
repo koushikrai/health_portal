@@ -1,4 +1,4 @@
-import prisma from '../prisma';
+import { SettingsRepository } from '../repositories/settingsRepository';
 
 export interface SystemSettings {
   slotExpiryDays: number;
@@ -30,20 +30,16 @@ export class SettingsService {
     }
 
     try {
-      let record = await prisma.systemSetting.findUnique({
-        where: { id: 'SYSTEM_DEFAULT' }
-      });
+      let record = await SettingsRepository.findById('SYSTEM_DEFAULT');
 
       if (!record) {
-        record = await prisma.systemSetting.create({
-          data: {
-            id: 'SYSTEM_DEFAULT',
-            slotExpiryDays: DEFAULT_SETTINGS.slotExpiryDays,
-            autoExpireSlots: DEFAULT_SETTINGS.autoExpireSlots,
-            slotExpiryBasis: DEFAULT_SETTINGS.slotExpiryBasis,
-            autoArchiveCompleted: DEFAULT_SETTINGS.autoArchiveCompleted,
-            updatedBy: DEFAULT_SETTINGS.updatedBy
-          }
+        record = await SettingsRepository.create({
+          id: 'SYSTEM_DEFAULT',
+          slotExpiryDays: DEFAULT_SETTINGS.slotExpiryDays,
+          autoExpireSlots: DEFAULT_SETTINGS.autoExpireSlots,
+          slotExpiryBasis: DEFAULT_SETTINGS.slotExpiryBasis,
+          autoArchiveCompleted: DEFAULT_SETTINGS.autoArchiveCompleted,
+          updatedBy: DEFAULT_SETTINGS.updatedBy
         });
       }
 
@@ -74,23 +70,12 @@ export class SettingsService {
       ? Math.max(1, Math.min(365, Number(partial.slotExpiryDays)))
       : current.slotExpiryDays;
 
-    const updated = await prisma.systemSetting.upsert({
-      where: { id: 'SYSTEM_DEFAULT' },
-      update: {
-        slotExpiryDays: expiryDays,
-        autoExpireSlots: partial.autoExpireSlots !== undefined ? Boolean(partial.autoExpireSlots) : current.autoExpireSlots,
-        slotExpiryBasis: partial.slotExpiryBasis || current.slotExpiryBasis,
-        autoArchiveCompleted: partial.autoArchiveCompleted !== undefined ? Boolean(partial.autoArchiveCompleted) : current.autoArchiveCompleted,
-        updatedBy
-      },
-      create: {
-        id: 'SYSTEM_DEFAULT',
-        slotExpiryDays: expiryDays,
-        autoExpireSlots: partial.autoExpireSlots !== undefined ? Boolean(partial.autoExpireSlots) : true,
-        slotExpiryBasis: partial.slotExpiryBasis || 'CREATED_DATE',
-        autoArchiveCompleted: partial.autoArchiveCompleted !== undefined ? Boolean(partial.autoArchiveCompleted) : true,
-        updatedBy
-      }
+    const updated = await SettingsRepository.upsert('SYSTEM_DEFAULT', {
+      slotExpiryDays: expiryDays,
+      autoExpireSlots: partial.autoExpireSlots !== undefined ? Boolean(partial.autoExpireSlots) : current.autoExpireSlots,
+      slotExpiryBasis: partial.slotExpiryBasis || current.slotExpiryBasis,
+      autoArchiveCompleted: partial.autoArchiveCompleted !== undefined ? Boolean(partial.autoArchiveCompleted) : current.autoArchiveCompleted,
+      updatedBy
     });
 
     const settings: SystemSettings = {

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { EmployeeRepository } from '../repositories/employeeRepository';
 import { EligibilityService } from '../services/eligibilityService';
+import { safeErrorMessage } from '../config';
 
 export class EmployeeController {
   static async search(req: Request, res: Response) {
@@ -12,7 +13,7 @@ export class EmployeeController {
       const employees = await EmployeeRepository.search(q, limit, offset);
       return res.json({ employees });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -27,7 +28,7 @@ export class EmployeeController {
 
       return res.json({ employee });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -49,7 +50,7 @@ export class EmployeeController {
       const eligibility = await EligibilityService.check(employee.id, testId);
       return res.json({ employee, eligibility });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

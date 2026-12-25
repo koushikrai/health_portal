@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { AuditService } from '../services/auditService';
 import { SettingsService } from '../services/settingsService';
+import { safeErrorMessage } from '../config';
 import { EligibilityService } from '../services/eligibilityService';
 import { SlotRepository } from '../repositories/slotRepository';
 import { VendorRepository } from '../repositories/vendorRepository';
@@ -171,7 +172,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error fetching slot allocation queue:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -236,7 +237,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error creating pre-booked slot request:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -302,7 +303,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error confirming slot allocation:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -353,7 +354,7 @@ export class SlotsController {
       return res.json({ clinics });
     } catch (e: any) {
       console.error('Error fetching clinic allocations:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -424,7 +425,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error fetching price comparison:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -510,7 +511,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error listing slot assignments:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -662,7 +663,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error assigning single employee to slot:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -874,7 +875,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error bulk assigning employees to slot:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -922,7 +923,7 @@ export class SlotsController {
       });
     } catch (e: any) {
       console.error('Error unassigning employee from slot:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

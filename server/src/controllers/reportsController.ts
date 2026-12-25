@@ -403,7 +403,13 @@ export class ReportsController {
       }
 
       const { vendorId, testId, testDate, validityMonths, result: reqResult } = req.body;
-      const clinicVendorId = (req.user?.role === 'CLINIC' && req.user.vendorId) ? req.user.vendorId : (vendorId || 'V1');
+      if (req.user?.role === 'CLINIC' && !req.user.vendorId) {
+        return res.status(403).json({ error: 'Forbidden: Clinic account is not linked to an accredited medical center.' });
+      }
+      const clinicVendorId = req.user?.role === 'CLINIC' ? req.user.vendorId! : (vendorId || '');
+      if (!clinicVendorId) {
+        return res.status(400).json({ error: 'vendorId is required for bulk PDF upload.' });
+      }
       const issueDate = testDate ? new Date(testDate) : new Date();
       const months = Number(validityMonths || 24);
       const effectiveResult: ReportResult =
@@ -459,6 +465,13 @@ export class ReportsController {
         if (req.body.requestId && files.length === 1) {
           request = await RequestRepository.findById(String(req.body.requestId));
           if (request) {
+            // Clinic isolation guardrail: prevent cross-clinic report overwrite (IDOR)
+            if (req.user?.role === 'CLINIC' && request.vendorId && request.vendorId !== clinicVendorId) {
+              try {
+                if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+              } catch (_) {}
+              return res.status(403).json({ error: 'Forbidden: Cannot upload medical report for another clinic\'s request.' });
+            }
             employee = request.employee;
             if (!iqamaCandidate) iqamaCandidate = employee.iqamaId || employee.employeeNo;
           }
@@ -502,14 +515,31 @@ export class ReportsController {
 
         // Find or create a MedicalRequest for this employee if not already identified
         if (!request) {
-          request = await RequestRepository.findLatestActiveForEmployee(employee.id);
-
-          if (!request) {
-            // Fallback: check if there is an existing request for this employee
-            request = await RequestRepository.findLatestForEmployee(employee.id);
+          const activeCandidate = await RequestRepository.findLatestActiveForEmployee(employee.id);
+          // For CLINIC role, only attach to a request belonging to this clinic (never hijack another clinic's request)
+          if (activeCandidate && (req.user?.role !== 'CLINIC' || !activeCandidate.vendorId || activeCandidate.vendorId === clinicVendorId)) {
+            request = activeCandidate;
           }
 
           if (!request) {
+            const latestCandidate = await RequestRepository.findLatestForEmployee(employee.id);
+            if (latestCandidate && (req.user?.role !== 'CLINIC' || !latestCandidate.vendorId || latestCandidate.vendorId === clinicVendorId)) {
+              request = latestCandidate;
+            }
+          }
+
+          if (!request) {
+            if (req.user?.role === 'CLINIC') {
+              try {
+                if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+              } catch (_) {}
+              unmatched.push({
+                fileName: file.originalname,
+                extractedIqama: iqamaCandidate || employee.employeeNo,
+                reason: `No medical request assigned to your clinic for ${employee.name} (${employee.employeeNo})`
+              });
+              continue;
+            }
             const nextReqId = await RequestRepository.getNextRequestId();
             request = await RequestRepository.create({
               id: nextReqId,
@@ -589,7 +619,7 @@ export class ReportsController {
       });
     } catch (e: any) {
       console.error('Bulk upload error:', e);
-      return res.status(500).json({ error: e.message || 'Failed to process bulk PDF upload' });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -602,7 +632,7 @@ export class ReportsController {
 
       const employees = await EmployeeRepository.listWorkforceClearanceRoster();
 
-      const now = new Date('2026-11-06T00:00:00.000Z');
+      const now = new Date();
 
       const shortNameMap: Record<string, string> = {
         '5004956': 'Iqama',
@@ -917,7 +947,7 @@ export class ReportsController {
       });
     } catch (e: any) {
       console.error('Workforce clearance error:', e);
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

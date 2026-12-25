@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { MasterRepository } from '../repositories/masterRepository';
 import { LocationService } from '../services/locationService';
 import { RbacService } from '../services/rbacService';
+import { safeErrorMessage } from '../config';
 
 export class MastersController {
   static async getRbacMatrix(req: Request, res: Response) {
@@ -9,7 +10,7 @@ export class MastersController {
       const rbac = RbacService.getMatrix();
       return res.json(rbac);
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -18,7 +19,7 @@ export class MastersController {
       const locations = LocationService.listLocations(false);
       return res.json({ locations });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
   static async getDepartments(req: Request, res: Response) {
@@ -26,7 +27,7 @@ export class MastersController {
       const departments = await MasterRepository.getDepartments();
       return res.json({ departments });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -35,7 +36,7 @@ export class MastersController {
       const costCenters = await MasterRepository.getCostCenters();
       return res.json({ costCenters });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -44,7 +45,7 @@ export class MastersController {
       const tests = await MasterRepository.getTestsWithRates('id');
       return res.json({ tests });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -53,7 +54,7 @@ export class MastersController {
       const clinics = await MasterRepository.getClinicsWithContractsAndLatestSlot();
       return res.json({ clinics });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 
@@ -62,7 +63,7 @@ export class MastersController {
       const rates = await MasterRepository.getRatesWithContractAndTest();
       return res.json({ rates });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message });
+      return res.status(500).json({ error: safeErrorMessage(e) });
     }
   }
 }

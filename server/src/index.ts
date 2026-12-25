@@ -8,11 +8,16 @@ import rateLimit from 'express-rate-limit';
 import routes from './routes';
 import prisma from './prisma';
 import { config } from './config';
+import { LocationService } from './services/locationService';
+import { RbacService } from './services/rbacService';
 
 dotenv.config();
 
 const app = express();
 const PORT = config.port;
+
+// Trust first reverse-proxy hop (Render / Azure App Service / Nginx) so rate-limiting uses real client IP
+app.set('trust proxy', 1);
 
 // Ensure uploads directories exist
 const uploadsDir = path.join(__dirname, '../uploads');
@@ -23,7 +28,8 @@ if (!fs.existsSync(reportsDir)) {
 
 // Security headers
 app.use(helmet({
-  crossOriginResourcePolicy: { policy: 'cross-origin' }
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  referrerPolicy: { policy: 'no-referrer' }
 }));
 
 app.use(cors({
@@ -124,6 +130,14 @@ const heartbeatTimer = setInterval(async () => {
   }
 }, HEARTBEAT_INTERVAL_MS);
 heartbeatTimer.unref();
+
+// Hydrate PostgreSQL-backed dynamic configs (Locations & RBAC matrix) on startup
+Promise.all([
+  LocationService.hydrateFromDb(),
+  RbacService.hydrateFromDb()
+]).catch((err) => {
+  console.warn('[Startup Config Hydration]', err?.message || err);
+});
 
 if (require.main === module) {
   app.listen(PORT, () => {
