@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { CertificateModal } from '../certificate/CertificateModal';
 import { PdfReportViewerModal } from '../certificate/PdfReportViewerModal';
 import { useInfiniteSlice, InfiniteScrollSentinel } from '../common/InfiniteScrollSentinel';
+import { extractCostCenterFromRecord } from '../reports/MonthlyReportModal';
 
 interface MedicalDispatchDashboardProps {
   userRole?: string;
@@ -4279,224 +4280,90 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
             </div>
           </div>
 
-          {/* View Mode & Selection Toolbar */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
-            {/* Left: View Mode Toggle */}
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200/80 shrink-0 self-start">
-              <button
-                type="button"
-                onClick={() => setInvoiceGroupingMode('batch')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  invoiceGroupingMode === 'batch'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[16px] text-primary">folder_copy</span>
-                <span>Grouped by Batch / Slot ({billableBatches.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setInvoiceGroupingMode('flat')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  invoiceGroupingMode === 'flat'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[16px] text-slate-500">table_rows</span>
-                <span>Flat List ({completedRequests.length})</span>
-              </button>
-            </div>
-
-            {/* Right: Quick Selection Actions */}
-            <div className="flex items-center gap-2 text-xs font-bold shrink-0">
+          {/* Sleek Single-Row Table Toolbar: Select All (left) + Compact Search & Test Filter (right) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+            <div className="flex items-center gap-2">
               {completedRequests.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (billableRequests.length === completedRequests.length) {
-                        setBillableRequests([]);
-                      } else {
-                        setBillableRequests(completedRequests.map(r => r.id));
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">
-                      {billableRequests.length === completedRequests.length ? 'deselect' : 'select_all'}
-                    </span>
-                    <span>
-                      {billableRequests.length === completedRequests.length ? 'Deselect All' : `Select All (${completedRequests.length})`}
-                    </span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* DEDICATED INVOICE FILTER BAR: TESTS, CLINICS TESTED & REQ ID */}
-          <div className="bg-slate-50/90 border border-slate-200/90 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
-            <div className="flex items-center justify-between pb-1 border-b border-slate-200/60">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[15px] text-primary">filter_alt</span>
-                <span>Filter Billable Completed Candidates</span>
-              </span>
-              <span className="text-[11px] font-mono font-bold text-slate-500">
-                Matching: {filteredFlatCompletedRequests.length} of {completedRequests.length} Requests
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 text-xs">
-              {/* 1. REQ ID Filter */}
-              <div className="lg:col-span-3">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Filter by Req ID
-                </label>
-                <div className="relative">
-                  <span className="material-symbols-outlined absolute left-2.5 top-2 text-slate-400 text-[16px]">
-                    tag
-                  </span>
-                  <input
-                    type="text"
-                    placeholder="Req ID (e.g. REQ-CLR-, SR-)..."
-                    value={invoiceReqIdFilter}
-                    onChange={(e) => setInvoiceReqIdFilter(e.target.value)}
-                    className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:border-primary shadow-2xs"
-                  />
-                  {invoiceReqIdFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setInvoiceReqIdFilter('')}
-                      className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[15px]">cancel</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* 2. Tests Filter */}
-              <div className="lg:col-span-3">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Filter by Test / Protocol
-                </label>
-                <select
-                  value={invoiceTestFilter}
-                  onChange={(e) => setInvoiceTestFilter(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:border-primary cursor-pointer truncate"
-                >
-                  <option value="ALL">All Tests &amp; Protocols ({completedRequests.length})</option>
-                  {availableInvoiceTests.map((tName) => {
-                    const count = completedRequests.filter(r => (r.test?.name || '').trim().toLowerCase() === tName.toLowerCase()).length;
-                    return (
-                      <option key={tName} value={tName}>
-                        {tName} ({count})
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-
-              {/* 3. Clinics Tested Filter */}
-              <div className="lg:col-span-3">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Clinics Tested
-                </label>
-                <select
-                  value={invoiceClinicFilter}
-                  onChange={(e) => {
-                    const targetClinic = e.target.value;
-                    setInvoiceClinicFilter(targetClinic);
-                    if (targetClinic === 'ALL') {
-                      loadClinicData('ALL');
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (billableRequests.length === completedRequests.length) {
+                      setBillableRequests([]);
                     } else {
-                      setSelectedVendorId(targetClinic);
-                      loadClinicData(targetClinic);
+                      setBillableRequests(completedRequests.map(r => r.id));
                     }
                   }}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:border-primary cursor-pointer truncate"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
                 >
-                  <option value="ALL">All Accredited Clinics</option>
-                  {availableInvoiceClinics.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} - {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 4. Candidate Search & Clear Actions */}
-              <div className="lg:col-span-3">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Candidate Name / Iqama
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <div className="relative flex-1">
-                    <span className="material-symbols-outlined absolute left-2.5 top-2 text-slate-400 text-[16px]">
-                      search
-                    </span>
-                    <input
-                      type="text"
-                      placeholder="Candidate name or Iqama..."
-                      value={invoiceSearchQuery}
-                      onChange={(e) => setInvoiceSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-7 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-primary shadow-2xs"
-                    />
-                    {invoiceSearchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setInvoiceSearchQuery('')}
-                        className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">cancel</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {(invoiceReqIdFilter || invoiceTestFilter !== 'ALL' || invoiceClinicFilter !== 'ALL' || invoiceSearchQuery || selectedInvoiceBatchFilter !== 'ALL') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInvoiceReqIdFilter('');
-                        setInvoiceTestFilter('ALL');
-                        setInvoiceClinicFilter('ALL');
-                        setInvoiceSearchQuery('');
-                        setSelectedInvoiceBatchFilter('ALL');
-                      }}
-                      title="Reset all filters"
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold transition-colors cursor-pointer shrink-0"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </div>
+                  <span className="material-symbols-outlined text-[15px] text-primary">
+                    {billableRequests.length === completedRequests.length ? 'deselect' : 'select_all'}
+                  </span>
+                  <span>
+                    {billableRequests.length === completedRequests.length
+                      ? 'Deselect All'
+                      : `Select All (${completedRequests.length})`}
+                  </span>
+                </button>
+              )}
+              <span className="text-[11px] font-semibold text-slate-500">
+                {filteredBillableBatches.length} batch{filteredBillableBatches.length === 1 ? '' : 'es'} &bull; {filteredFlatCompletedRequests.length} candidate{filteredFlatCompletedRequests.length === 1 ? '' : 's'}
+              </span>
             </div>
 
-            {/* Optional Cohort Batch Selector (Secondary Filter) */}
-            {billableBatches.length > 1 && (
-              <div className="flex items-center gap-2 pt-1 border-t border-slate-200/50 text-xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-                  Cohort / Slot Batch:
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative">
+                <span className="material-symbols-outlined absolute left-2.5 top-2 text-slate-400 text-[16px]">
+                  search
                 </span>
-                <select
-                  value={selectedInvoiceBatchFilter}
-                  onChange={(e) => setSelectedInvoiceBatchFilter(e.target.value)}
-                  className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer truncate max-w-md shadow-2xs"
-                >
-                  <option value="ALL">All Batches &amp; Cohorts ({billableBatches.length})</option>
-                  {billableBatches.map(b => (
-                    <option key={b.batchKey} value={b.batchKey}>
-                      {b.isSlot ? '📅 Slot: ' : b.isBulk ? '📁 ' : '📋 '}
-                      {b.batchTitle} ({b.requests.length} candidates)
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  placeholder="Search batch, request ID, or candidate..."
+                  value={invoiceSearchQuery}
+                  onChange={(e) => setInvoiceSearchQuery(e.target.value)}
+                  className="pl-8 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-secondary focus:bg-white w-64 shadow-2xs"
+                />
+                {invoiceSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceSearchQuery('')}
+                    className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">close</span>
+                  </button>
+                )}
               </div>
-            )}
+
+              <select
+                value={invoiceTestFilter}
+                onChange={(e) => setInvoiceTestFilter(e.target.value)}
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-secondary cursor-pointer shadow-2xs max-w-[220px] truncate"
+              >
+                <option value="ALL">All Tests ({completedRequests.length})</option>
+                {availableInvoiceTests.map((tName) => {
+                  const count = completedRequests.filter(r => (r.test?.name || '').trim().toLowerCase() === tName.toLowerCase()).length;
+                  return (
+                    <option key={tName} value={tName}>
+                      {tName} ({count})
+                    </option>
+                  );
+                })}
+              </select>
+
+              {(invoiceSearchQuery || invoiceTestFilter !== 'ALL' || invoiceReqIdFilter || selectedInvoiceBatchFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvoiceReqIdFilter('');
+                    setInvoiceTestFilter('ALL');
+                    setInvoiceSearchQuery('');
+                    setSelectedInvoiceBatchFilter('ALL');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
 
           {/* ============================================================== */}
@@ -4604,6 +4471,7 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
                             <th className="py-2.5 px-3.5">Request ID</th>
                             <th className="py-2.5 px-3.5">Candidate Details</th>
                             <th className="py-2.5 px-3.5">Clinic Tested</th>
+                            <th className="py-2.5 px-3.5">Cost Center / Project ID</th>
                             <th className="py-2.5 px-3.5">Department</th>
                             <th className="py-2.5 px-3.5">Screening Protocol</th>
                             <th className="py-2.5 px-3.5 text-right">Contract Rate</th>
@@ -4653,6 +4521,24 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
                                     {r.vendor?.code || r.vendorId || currentClinic.code}
                                   </span>
                                 </td>
+                                <td className="py-2.5 px-3.5">
+                                  {(() => {
+                                    const noteStr = typeof r.note === 'string' ? r.note : '';
+                                    const isProj = /\[Project ID:/i.test(noteStr);
+                                    const ccVal = extractCostCenterFromRecord(r.note, r.employee, r.department);
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                          isProj
+                                            ? 'bg-orange-50 text-secondary border-orange-200'
+                                            : 'bg-slate-100 text-primary border-slate-200'
+                                        }`}
+                                      >
+                                        {isProj ? `Project: ${ccVal}` : ccVal}
+                                      </span>
+                                    );
+                                  })()}
+                                </td>
                                 <td className="py-2.5 px-3.5 text-slate-600">
                                   {r.department || r.employee?.department || 'Operations'}
                                 </td>
@@ -4695,6 +4581,7 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
                             <th className="py-2.5 px-3.5 w-10">Select</th>
                             <th className="py-2.5 px-3.5">Batch / Slot ID</th>
                             <th className="py-2.5 px-3">Title &amp; Type</th>
+                            <th className="py-2.5 px-3">Cost Center / Project ID</th>
                             <th className="py-2.5 px-3 text-center">Candidates Ready</th>
                             <th className="py-2.5 px-3 text-center">Selected</th>
                             <th className="py-2.5 px-3 text-right">Batch Total (incl. 15% VAT)</th>
@@ -4749,6 +4636,27 @@ export const MedicalDispatchDashboard: React.FC<MedicalDispatchDashboardProps> =
                                   <div className="text-[11px] text-slate-500">
                                     Subtotal: SAR {batch.totalSubtotal.toFixed(2)} + VAT: SAR {batch.totalVat.toFixed(2)}
                                   </div>
+                                </td>
+                                <td className="py-3 px-3">
+                                  {(() => {
+                                    const sampleReq = batch.requests[0];
+                                    const noteStr = typeof sampleReq?.note === 'string' ? sampleReq.note : '';
+                                    const isProj = /\[Project ID:/i.test(noteStr);
+                                    const ccVal = sampleReq
+                                      ? extractCostCenterFromRecord(sampleReq.note, sampleReq.employee, sampleReq.department)
+                                      : '—';
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                          isProj
+                                            ? 'bg-orange-50 text-secondary border-orange-200'
+                                            : 'bg-slate-100 text-primary border-slate-200'
+                                        }`}
+                                      >
+                                        {isProj ? `Project: ${ccVal}` : ccVal}
+                                      </span>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="py-3 px-3 text-center font-mono font-bold text-slate-800">
                                   {batch.requests.length}

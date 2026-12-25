@@ -16,10 +16,12 @@ export class InvoicesController {
         ? (req.user.vendorId || '__NO_VENDOR__')
         : (vendorId as string);
 
-      const invoices = await InvoiceRepository.list({
+      const rawInvoices = await InvoiceRepository.list({
         status: status as string,
         vendorId: effectiveVendorId
       });
+
+      const invoices = await InvoiceService.enrichInvoicesWithCostCenter(rawInvoices);
 
       return res.json({ invoices });
     } catch (e: any) {

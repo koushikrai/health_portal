@@ -146,6 +146,7 @@ export const InvoiceClearanceView: React.FC = () => {
                 <th className="py-3 px-4">Invoice ID</th>
                 <th className="py-3 px-4">Clinic Billing Ref</th>
                 <th className="py-3 px-4">Medical Center</th>
+                <th className="py-3 px-4">Cost Center / Project ID</th>
                 <th className="py-3 px-4">Invoice Date</th>
                 <th className="py-3 px-4 text-right">Subtotal</th>
                 <th className="py-3 px-4 text-right">15% VAT</th>
@@ -161,6 +162,26 @@ export const InvoiceClearanceView: React.FC = () => {
                   <td className="py-3.5 px-4 font-mono font-bold text-slate-900">{inv.id}</td>
                   <td className="py-3.5 px-4 font-mono font-bold text-secondary">{inv.invoiceNo}</td>
                   <td className="py-3.5 px-4 font-bold text-slate-800">{inv.vendor?.name}</td>
+                  <td className="py-3.5 px-4">
+                    {Array.isArray(inv.costCenters) && inv.costCenters.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 max-w-[220px]">
+                        {inv.costCenters.map((cc: any, idx: number) => (
+                          <span
+                            key={idx}
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                              cc.type === 'PROJECT_ID'
+                                ? 'bg-orange-50 text-secondary border-orange-200'
+                                : 'bg-slate-100 text-primary border-slate-200'
+                            }`}
+                          >
+                            {cc.type === 'PROJECT_ID' ? `Project: ${cc.value}` : cc.value}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
                   <td className="py-3.5 px-4 font-mono text-slate-600">{new Date(inv.invoiceDate).toLocaleDateString()}</td>
                   <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-800">SAR {Number(inv.subtotal).toFixed(2)}</td>
                   <td className="py-3.5 px-4 text-right font-mono text-slate-500">SAR {Number(inv.vatAmount).toFixed(2)}</td>
@@ -238,6 +259,7 @@ export const InvoiceClearanceView: React.FC = () => {
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10.5px] uppercase font-bold text-slate-500">
                     <th className="py-2.5 px-3">Request Ref</th>
                     <th className="py-2.5 px-3">Candidate</th>
+                    <th className="py-2.5 px-3">Cost Center / Project ID</th>
                     <th className="py-2.5 px-3">SAP Test Package</th>
                     <th className="py-2.5 px-3 text-right">Contract Rate</th>
                     <th className="py-2.5 px-3 text-right">Billed Rate</th>
@@ -250,6 +272,17 @@ export const InvoiceClearanceView: React.FC = () => {
                     <tr key={line.requestId} className="hover:bg-slate-50">
                       <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{line.requestId}</td>
                       <td className="py-2.5 px-3 font-bold text-slate-800">{line.employeeName}</td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                            line.costCenterType === 'PROJECT_ID'
+                              ? 'bg-orange-50 text-secondary border-orange-200'
+                              : 'bg-slate-100 text-primary border-slate-200'
+                          }`}
+                        >
+                          {line.costCenterType === 'PROJECT_ID' ? `Project: ${line.costCenter}` : (line.costCenter || '—')}
+                        </span>
+                      </td>
                       <td className="py-2.5 px-3 font-semibold text-slate-700">{line.testName}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-700">SAR {line.contractRate.toFixed(2)}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">SAR {line.billedRate.toFixed(2)}</td>

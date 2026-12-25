@@ -14,25 +14,9 @@ import crypto from 'crypto';
 import { safeErrorMessage } from '../config';
 import { buildZipBuffer, ZipEntry } from '../utils/zipBuilder';
 
-// Disk storage for uploaded PDF reports
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const dir = path.join(__dirname, '../../uploads/reports');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    cb(null, dir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() === '.pdf' ? '.pdf' : '.pdf';
-    const base = path.basename(file.originalname, path.extname(file.originalname)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
-    const rand = crypto.randomUUID().slice(0, 8);
-    cb(null, `${base}_${Date.now()}_${rand}${ext}`);
-  }
-});
-
+// Memory storage for uploaded PDF reports — validated (%PDF magic bytes) and persisted via StorageService (Azure Blob or Local Disk)
 export const uploadReportsMulter = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB per file
   fileFilter: (req, file, cb) => {
     const isPdfExt = file.originalname.toLowerCase().endsWith('.pdf');
@@ -45,16 +29,9 @@ export const uploadReportsMulter = multer({
   }
 });
 
-export function hasPdfMagicBytes(filePath: string): boolean {
-  try {
-    const buffer = Buffer.alloc(4);
-    const fd = fs.openSync(filePath, 'r');
-    fs.readSync(fd, buffer, 0, 4, 0);
-    fs.closeSync(fd);
-    return buffer.toString('utf-8') === '%PDF';
-  } catch {
-    return false;
-  }
+export function hasPdfMagicBytesBuffer(buffer?: Buffer): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  return buffer.subarray(0, 4).toString('utf-8') === '%PDF';
 }
 
 export class ReportsController {
@@ -272,13 +249,13 @@ export class ReportsController {
 
       // Strip leading slash or baseUrl to get filename
       const filename = path.basename(report.fileUrl);
-      if (!StorageService.fileExists(filename)) {
-        return res.status(404).json({ error: 'Physical PDF file not found on disk' });
+      if (!(await StorageService.fileExists(filename))) {
+        return res.status(404).json({ error: 'PDF report file not found in storage' });
       }
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
-      const fileStream = StorageService.createReadStream(filename);
+      const fileStream = await StorageService.getReadStream(filename);
       return fileStream.pipe(res);
     } catch (e: any) {
       return res.status(500).json({ error: safeErrorMessage(e) });
@@ -347,10 +324,9 @@ export class ReportsController {
         }
 
         const diskFilename = path.basename(rep.fileUrl);
-        if (!StorageService.fileExists(diskFilename)) continue;
+        if (!(await StorageService.fileExists(diskFilename))) continue;
 
-        const fullPath = StorageService.getFilePath(diskFilename);
-        const fileData = fs.readFileSync(fullPath);
+        const fileData = await StorageService.getBuffer(diskFilename);
 
         const safeSap = (rep.employee?.employeeNo || 'EMP').replace(/[^a-zA-Z0-9_-]/g, '');
         const safeName = (rep.employee?.name || 'Employee').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
@@ -437,14 +413,8 @@ export class ReportsController {
       const unmatched: any[] = [];
 
       for (const file of files) {
-        // Enforce %PDF magic bytes check on physical file
-        if (!hasPdfMagicBytes(file.path)) {
-          try {
-            if (fs.existsSync(file.path)) {
-              fs.unlinkSync(file.path);
-            }
-          } catch (_) {}
-
+        // Enforce %PDF magic bytes check in memory before persisting to Azure Blob / disk
+        if (!hasPdfMagicBytesBuffer(file.buffer)) {
           if (files.length === 1) {
             return res.status(400).json({ error: 'Uploaded file signature is corrupt or invalid: expected %PDF magic header.' });
           }
@@ -467,9 +437,6 @@ export class ReportsController {
           if (request) {
             // Clinic isolation guardrail: prevent cross-clinic report overwrite (IDOR)
             if (req.user?.role === 'CLINIC' && request.vendorId && request.vendorId !== clinicVendorId) {
-              try {
-                if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-              } catch (_) {}
               return res.status(403).json({ error: 'Forbidden: Cannot upload medical report for another clinic\'s request.' });
             }
             employee = request.employee;
@@ -530,9 +497,6 @@ export class ReportsController {
 
           if (!request) {
             if (req.user?.role === 'CLINIC') {
-              try {
-                if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-              } catch (_) {}
               unmatched.push({
                 fileName: file.originalname,
                 extractedIqama: iqamaCandidate || employee.employeeNo,
@@ -551,9 +515,11 @@ export class ReportsController {
           }
         }
 
+        // Persist validated PDF via StorageService (Azure Blob Storage when configured, local disk fallback in dev)
+        const stored = await StorageService.saveFile(file.originalname, file.buffer);
         const effectiveTestId = request.testId || targetTestId;
         const repId = `REP-${Date.now().toString().slice(-6)}${String(matched.length + 1).padStart(2, '0')}`;
-        const relativeUrl = `/uploads/reports/${file.filename}`;
+        const relativeUrl = stored.fileUrl;
 
         // Upsert MedicalReport via Data Tier
         const report = await ReportRepository.upsert(
