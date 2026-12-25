@@ -30,6 +30,15 @@ export class MastersController {
     }
   }
 
+  static async getCostCenters(req: Request, res: Response) {
+    try {
+      const costCenters = await MasterRepository.getCostCenters();
+      return res.json({ costCenters });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
   static async getTests(req: Request, res: Response) {
     try {
       const tests = await MasterRepository.getTestsWithRates('id');

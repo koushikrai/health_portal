@@ -76,7 +76,15 @@ exports.updateRequestSchema = zod_1.z.object({
 });
 exports.submitReportResultSchema = zod_1.z.object({
     requestId: zod_1.z.string().min(1, 'requestId is required'),
-    result: zod_1.z.enum(['FIT', 'UNFIT', 'FIT_WITH_RESTRICTION', 'CONDITIONAL', 'PENDING']),
+    result: zod_1.z.enum([
+        'FIT',
+        'UNFIT',
+        'FIT_WITH_RESTRICTION',
+        'CONDITIONAL',
+        'PENDING',
+        'CONSULTATION_NEEDED',
+        'ABSENT_NOT_ADDRESSED'
+    ]),
     testDate: zod_1.z.string().optional(),
     doctorName: zod_1.z.string().optional(),
     remarks: zod_1.z.any().optional(),

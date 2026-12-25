@@ -60,6 +60,7 @@ export const api = {
 
   // Master Data
   getDepartments: () => apiClient.get('/masters/departments'),
+  getCostCenters: () => apiClient.get('/masters/cost-centers'),
   getLocations: () => apiClient.get('/masters/locations'),
   getRbacMatrix: () => apiClient.get('/masters/rbac'),
   getTests: () => apiClient.get('/masters/tests'),
@@ -87,6 +88,16 @@ export const api = {
   submitReportResult: (data: any) => apiClient.post('/reports', data),
   getCertificate: (id: string) => apiClient.get(`/reports/${id}/certificate`),
   getReportPdfBlob: (id: string) => apiClient.get(`/reports/${id}/file`, { responseType: 'blob' }),
+  bulkDownloadReportPdfs: (params?: {
+    vendorId?: string;
+    department?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    result?: string;
+    batchId?: string;
+    search?: string;
+    employeeIds?: string;
+  }) => apiClient.get('/reports/bulk-download', { params, responseType: 'blob' }),
   uploadBatchReports: (formData: FormData) => apiClient.post('/reports/bulk-upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   }),

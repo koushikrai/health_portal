@@ -149,7 +149,14 @@ export class RequestRepository {
         test: true,
         vendor: true,
         report: true,
-        invoiceItems: true
+        invoiceItems: true,
+        createdBy: {
+          select: {
+            id: true,
+            name: true,
+            role: true
+          }
+        }
       },
       orderBy: { createdAt: 'desc' }
     });

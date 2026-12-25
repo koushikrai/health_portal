@@ -7,6 +7,27 @@ export class MasterRepository {
     });
   }
 
+  static async getCostCenters() {
+    const rows = await prisma.employee.findMany({
+      where: {
+        costCenter: { not: null }
+      },
+      distinct: ['costCenter'],
+      select: {
+        costCenter: true,
+        costCenterDesc: true
+      },
+      orderBy: { costCenter: 'asc' }
+    });
+
+    return rows
+      .filter((r) => Boolean(r.costCenter && r.costCenter.trim()))
+      .map((r) => ({
+        code: r.costCenter!.trim(),
+        description: (r.costCenterDesc || '').trim()
+      }));
+  }
+
   static async getTestsWithRates(orderByField: 'id' | 'name' = 'id') {
     return prisma.medicalTest.findMany({
       include: {

@@ -18,6 +18,7 @@ const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const crypto_1 = __importDefault(require("crypto"));
 const config_1 = require("../config");
+const zipBuilder_1 = require("../utils/zipBuilder");
 // Disk storage for uploaded PDF reports
 const storage = multer_1.default.diskStorage({
     destination: (req, file, cb) => {
@@ -118,9 +119,38 @@ class ReportsController {
                 parsedValidityTerm = remarks.validityTerm || null;
                 cleanNotes = remarks.notes || '';
             }
-            const formattedRemarks = doctorName
+            // Map extended clinic outcomes to PostgreSQL ReportResult enum + preserve exact outcome in labData & remarks
+            let dbResult = client_1.ReportResult.FIT;
+            let outcomeTag = '';
+            if (result === 'UNFIT') {
+                dbResult = client_1.ReportResult.UNFIT;
+            }
+            else if (result === 'CONDITIONAL' || result === 'FIT_WITH_RESTRICTION') {
+                dbResult = client_1.ReportResult.CONDITIONAL;
+            }
+            else if (result === 'CONSULTATION_NEEDED') {
+                dbResult = client_1.ReportResult.CONDITIONAL;
+                outcomeTag = 'CONSULTATION_NEEDED';
+            }
+            else if (result === 'ABSENT_NOT_ADDRESSED') {
+                dbResult = client_1.ReportResult.PENDING;
+                outcomeTag = 'ABSENT_NOT_ADDRESSED';
+            }
+            else if (result === 'PENDING') {
+                dbResult = client_1.ReportResult.PENDING;
+            }
+            else {
+                dbResult = client_1.ReportResult.FIT;
+            }
+            const mergedLabData = outcomeTag
+                ? { ...(parsedLabData && typeof parsedLabData === 'object' ? parsedLabData : {}), outcome: outcomeTag }
+                : parsedLabData;
+            const baseRemarks = doctorName
                 ? `[Examining Physician: ${doctorName}] ${cleanNotes}`
                 : cleanNotes;
+            const formattedRemarks = outcomeTag
+                ? `[Outcome: ${outcomeTag}] ${baseRemarks}`.trim()
+                : baseRemarks;
             // Upsert Report — never allow arbitrary client-supplied fileUrl to point to other clinics' files on disk
             const existingReport = await reportRepository_1.ReportRepository.findByRequestId(requestId);
             const repId = existingReport?.id || `REP-${String(repCount + 81).padStart(4, '0')}`;
@@ -131,19 +161,19 @@ class ReportsController {
                 employeeId: request.employeeId,
                 testId: request.testId,
                 vendorId: request.vendorId,
-                result: result,
+                result: dbResult,
                 testDate: tDate,
                 validUntil,
                 remarks: formattedRemarks,
-                labData: parsedLabData,
+                labData: mergedLabData,
                 validityTerm: parsedValidityTerm,
                 fileUrl: safeFileUrl
             }, {
-                result: result,
+                result: dbResult,
                 testDate: tDate,
                 validUntil,
                 remarks: formattedRemarks,
-                labData: parsedLabData,
+                labData: mergedLabData,
                 validityTerm: parsedValidityTerm,
                 fileUrl: safeFileUrl
             });
@@ -233,6 +263,105 @@ class ReportsController {
             res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
             const fileStream = storageService_1.StorageService.createReadStream(filename);
             return fileStream.pipe(res);
+        }
+        catch (e) {
+            return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });
+        }
+    }
+    static async bulkDownloadPdf(req, res) {
+        try {
+            const { vendorId, department, dateFrom, dateTo, result, search, batchId, employeeIds } = req.query;
+            // Strict clinic isolation: CLINIC users can only bulk-download their own clinic's reports
+            const effectiveVendorId = req.user?.role === 'CLINIC'
+                ? (req.user.vendorId || '__NO_VENDOR__')
+                : (vendorId && vendorId !== 'ALL' ? String(vendorId) : undefined);
+            const reports = await reportRepository_1.ReportRepository.list({
+                vendorId: effectiveVendorId,
+                result: result && result !== 'ALL' ? String(result) : undefined,
+                search: search ? String(search).trim() : undefined
+            });
+            const deptFilter = department && department !== 'ALL' ? String(department).trim().toLowerCase() : '';
+            const batchFilter = batchId && batchId !== 'ALL' ? String(batchId).trim().toLowerCase() : '';
+            const selectedEmployeeSet = new Set(employeeIds
+                ? String(employeeIds)
+                    .split(',')
+                    .map((s) => s.trim().toLowerCase())
+                    .filter(Boolean)
+                : []);
+            const fromTs = dateFrom ? new Date(`${String(dateFrom)}T00:00:00.000Z`).getTime() : null;
+            const toTs = dateTo ? new Date(`${String(dateTo)}T23:59:59.999Z`).getTime() : null;
+            const entries = [];
+            const usedNames = new Set();
+            const MAX_FILES = 300;
+            for (const rep of reports) {
+                if (entries.length >= MAX_FILES)
+                    break;
+                if (!rep.fileUrl)
+                    continue;
+                if (selectedEmployeeSet.size > 0) {
+                    const empIdMatch = rep.employeeId && selectedEmployeeSet.has(rep.employeeId.toLowerCase());
+                    const empNoMatch = rep.employee?.employeeNo && selectedEmployeeSet.has(rep.employee.employeeNo.toLowerCase());
+                    if (!empIdMatch && !empNoMatch)
+                        continue;
+                }
+                if (deptFilter) {
+                    const empDept = (rep.employee?.department || rep.request?.department || rep.employee?.division || '').toLowerCase();
+                    if (!empDept.includes(deptFilter))
+                        continue;
+                }
+                if (batchFilter) {
+                    const reqId = (rep.requestId || '').toLowerCase();
+                    const noteStr = typeof rep.request?.note === 'string' ? rep.request.note.toLowerCase() : '';
+                    if (!reqId.includes(batchFilter) && !noteStr.includes(batchFilter))
+                        continue;
+                }
+                if (fromTs !== null || toTs !== null) {
+                    const repDate = rep.testDate ? new Date(rep.testDate).getTime() : null;
+                    if (!repDate)
+                        continue;
+                    if (fromTs !== null && repDate < fromTs)
+                        continue;
+                    if (toTs !== null && repDate > toTs)
+                        continue;
+                }
+                const diskFilename = path_1.default.basename(rep.fileUrl);
+                if (!storageService_1.StorageService.fileExists(diskFilename))
+                    continue;
+                const fullPath = storageService_1.StorageService.getFilePath(diskFilename);
+                const fileData = fs_1.default.readFileSync(fullPath);
+                const safeSap = (rep.employee?.employeeNo || 'EMP').replace(/[^a-zA-Z0-9_-]/g, '');
+                const safeName = (rep.employee?.name || 'Employee').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
+                const safeRepId = (rep.id || 'REP').replace(/[^a-zA-Z0-9_-]/g, '');
+                let entryName = `${safeSap}_${safeName}_${safeRepId}.pdf`;
+                let dupCounter = 1;
+                while (usedNames.has(entryName)) {
+                    entryName = `${safeSap}_${safeName}_${safeRepId}_${dupCounter}.pdf`;
+                    dupCounter++;
+                }
+                usedNames.add(entryName);
+                entries.push({ name: entryName, data: fileData });
+            }
+            if (entries.length === 0) {
+                return res.status(404).json({
+                    error: 'No uploaded PDF reports found matching your selected filters.'
+                });
+            }
+            const zipBuffer = (0, zipBuilder_1.buildZipBuffer)(entries);
+            const stamp = new Date().toISOString().slice(0, 10);
+            const zipFilename = `Medical_Reports_${stamp}.zip`;
+            await auditService_1.AuditService.log({
+                userId: req.user?.id,
+                actorName: req.user?.name || 'User',
+                role: req.user?.role || 'HR',
+                action: 'BULK_DOWNLOAD_REPORTS',
+                entityType: 'MedicalReport',
+                entityId: 'BULK_ZIP',
+                details: `Downloaded ${entries.length} PDF report(s) as ${zipFilename} (clinic=${effectiveVendorId || 'ALL'}, dept=${department || 'ALL'}, from=${dateFrom || 'any'}, to=${dateTo || 'any'})`
+            });
+            res.setHeader('Content-Type', 'application/zip');
+            res.setHeader('Content-Disposition', `attachment; filename="${zipFilename}"`);
+            res.setHeader('X-PDF-Count', String(entries.length));
+            return res.send(zipBuffer);
         }
         catch (e) {
             return res.status(500).json({ error: (0, config_1.safeErrorMessage)(e) });

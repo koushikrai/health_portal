@@ -58,6 +58,7 @@ app.use('/api/auth/switch-role', authLimiter);
 app.use('/api/auth/change-password', authLimiter);
 app.use('/api/employees/search', sensitiveSearchUploadLimiter);
 app.use('/api/reports/bulk-upload', sensitiveSearchUploadLimiter);
+app.use('/api/reports/bulk-download', sensitiveSearchUploadLimiter);
 app.use('/api', apiLimiter);
 // Limit standard JSON body size to 1MB (Multer handles multi-part PDF streams separately)
 app.use(express_1.default.json({ limit: '1mb' }));

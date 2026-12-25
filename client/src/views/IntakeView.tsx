@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { api } from '../api/client';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
 import { SearchableSelect } from '../components/common/SearchableSelect';
+import { CostCenterOrProjectField, CostCenterMode } from '../components/common/CostCenterOrProjectField';
 import { SlotAssignmentModal } from '../components/slots/SlotAssignmentModal';
 
 export const IntakeView: React.FC = () => {
@@ -25,11 +26,13 @@ export const IntakeView: React.FC = () => {
   const [preBookTestId, setPreBookTestId] = useState('5004955');
   const [preBookTitle, setPreBookTitle] = useState('Sadara Medical');
   const [preBookDept, setPreBookDept] = useState('PMTA');
-  const [preBookPlant, setPreBookPlant] = useState('Sadara Complex (Jubail)');
+  const [preBookCcMode, setPreBookCcMode] = useState<CostCenterMode>('COST_CENTER');
+  const [preBookPlant, setPreBookPlant] = useState('');
   const [availableLocations, setAvailableLocations] = useState<Array<{ id: string; name: string; region?: string }>>([
     { id: 'loc-eastern-ksa', name: 'Eastern Region (KSA — Jubail / Dammam / Khobar)', region: 'Eastern' },
     { id: 'loc-western-ksa', name: 'Western Region (KSA — Yanbu / Jeddah / Rabigh)', region: 'Western' }
   ]);
+  const [availableCostCenters, setAvailableCostCenters] = useState<Array<{ code: string; description?: string }>>([]);
   const [preBookLocation, setPreBookLocation] = useState<string>('Eastern Region (KSA — Jubail / Dammam / Khobar)');
   const [preBookNeedBy, setPreBookNeedBy] = useState('2026-11-20');
   const [preBookNote, setPreBookNote] = useState('Advance capacity reservation for 50 unassigned workforce');
@@ -45,7 +48,8 @@ export const IntakeView: React.FC = () => {
   const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [tests, setTests] = useState<any[]>([]);
   const [selectedTestId, setSelectedTestId] = useState('5004955');
-  const [clientSite, setClientSite] = useState('Sadara Chemical Complex (Jubail)');
+  const [singleCcMode, setSingleCcMode] = useState<CostCenterMode>('COST_CENTER');
+  const [clientSite, setClientSite] = useState('');
   const [ksaLocation, setKsaLocation] = useState<string>('');
   const [eligibility, setEligibility] = useState<any>(null);
   const [needByDate, setNeedByDate] = useState('');
@@ -63,6 +67,8 @@ export const IntakeView: React.FC = () => {
   // Bulk Upload State
   const [bulkText, setBulkText] = useState('');
   const [bulkRows, setBulkRows] = useState<any[]>([]);
+  const [bulkCcMode, setBulkCcMode] = useState<CostCenterMode>('COST_CENTER');
+  const [bulkCostCenter, setBulkCostCenter] = useState<string>('');
   const [bulkLocation, setBulkLocation] = useState<string>('');
   const [bulkTestId, setBulkTestId] = useState<string>('5004955');
   const [bulkValidating, setBulkValidating] = useState(false);
@@ -81,7 +87,19 @@ export const IntakeView: React.FC = () => {
   useEffect(() => {
     loadTests();
     loadLocations();
+    loadCostCenters();
   }, []);
+
+  const loadCostCenters = async () => {
+    try {
+      const res = await api.getCostCenters();
+      if (Array.isArray(res.data?.costCenters)) {
+        setAvailableCostCenters(res.data.costCenters);
+      }
+    } catch (e) {
+      console.error('Failed to load cost centers from DB:', e);
+    }
+  };
 
   const loadLocations = async () => {
     try {
@@ -119,18 +137,26 @@ export const IntakeView: React.FC = () => {
       alert('Please enter a valid number of slots (e.g. 50)');
       return;
     }
+    if (!preBookPlant.trim()) {
+      alert(preBookCcMode === 'COST_CENTER' ? 'Please select a Cost Center from the dropdown.' : 'Please enter a Project ID.');
+      return;
+    }
 
     try {
       setPreBookSubmitting(true);
       const matchedTest = tests.find(t => t.id === preBookTestId);
+      const ccLabel = preBookCcMode === 'PROJECT_ID' ? 'Project ID' : 'Cost Center';
+      const plantDisplay = preBookCcMode === 'PROJECT_ID'
+        ? `Project ID: ${preBookPlant.trim()} (${preBookLocation})`
+        : `${preBookPlant.trim()} (${preBookLocation})`;
       const res = await api.createSlotRequest({
         title: matchedTest ? matchedTest.name : preBookTitle,
         testId: preBookTestId,
         department: preBookDept,
-        plant: `${preBookPlant} (${preBookLocation})`,
+        plant: plantDisplay,
         requestedSlots: preBookSlots,
         needByDate: preBookNeedBy || undefined,
-        note: `[Location: ${preBookLocation}] ${preBookNote}`
+        note: `[${ccLabel}: ${preBookPlant.trim()}] [Location: ${preBookLocation}] ${preBookNote}`
       });
 
       setPreBookSubmitted(true);
@@ -244,6 +270,10 @@ export const IntakeView: React.FC = () => {
   ) => {
     if (e) e.preventDefault();
     if (submitting || singleSubmitted || !selectedEmployee || !selectedTestId) return;
+    if (!clientSite.trim()) {
+      alert(singleCcMode === 'COST_CENTER' ? 'Please select a Cost Center from the dropdown.' : 'Please enter a Project ID.');
+      return;
+    }
     if (!ksaLocation) {
       alert('Please select the employee KSA Location (Eastern Region or Western Region).');
       return;
@@ -274,9 +304,10 @@ export const IntakeView: React.FC = () => {
       const empNo = selectedEmployee.employeeNo;
       const mappedDepartment = selectedEmployee.department || selectedEmployee.division || 'PMTA';
       const finalNeedByDate = options?.overrideDate || needByDate;
+      const singleCcTag = singleCcMode === 'PROJECT_ID' ? 'Project ID' : 'Cost Center';
       const finalNote = options?.overrideReason
-        ? `[Location: ${ksaLocation}] [Site: ${clientSite}] [OVERRIDE EXCEPTION: ${options.overrideReason}] ${note}`
-        : `[Location: ${ksaLocation}] [Site: ${clientSite}] ${note}`;
+        ? `[${singleCcTag}: ${clientSite.trim()}] [Location: ${ksaLocation}] [OVERRIDE EXCEPTION: ${options.overrideReason}] ${note}`
+        : `[${singleCcTag}: ${clientSite.trim()}] [Location: ${ksaLocation}] ${note}`;
 
       const res = await api.createRequest({
         employeeId: selectedEmployee.id,
@@ -299,6 +330,7 @@ export const IntakeView: React.FC = () => {
       setEligibility(null);
       setNeedByDate('');
       setKsaLocation('');
+      setClientSite('');
     } catch (e: any) {
       if (e.response?.status === 409) {
         setIsDuplicateModalOpen(true);
@@ -318,6 +350,8 @@ export const IntakeView: React.FC = () => {
       employeeNo: string;
       inputName?: string;
       inputIqama?: string;
+      inputCostCenterName?: string;
+      inputCostCenterNumber?: string;
       testIdOrName?: string;
       needBy?: string;
       rowNote: string;
@@ -329,7 +363,16 @@ export const IntakeView: React.FC = () => {
 
     for (let i = 0; i < rawRows.length; i++) {
       const item = rawRows[i];
-      const { employeeNo, inputName, inputIqama, testIdOrName, needBy, rowNote } = item;
+      const {
+        employeeNo,
+        inputName,
+        inputIqama,
+        inputCostCenterName,
+        inputCostCenterNumber,
+        testIdOrName,
+        needBy,
+        rowNote
+      } = item;
 
       // Resolve selected Medical Test Package (from dropdown or optional test override)
       const effectiveTestKey = testIdOrName || bulkTestId || '5004955';
@@ -374,6 +417,8 @@ export const IntakeView: React.FC = () => {
         employeeNo,
         inputName: inputName || '',
         inputIqama: inputIqama || '',
+        inputCostCenterName: inputCostCenterName || '',
+        inputCostCenterNumber: inputCostCenterNumber || '',
         employee,
         test: matchedTest,
         needBy: needBy || '',
@@ -437,6 +482,8 @@ export const IntakeView: React.FC = () => {
         employeeNo: string;
         inputName: string;
         inputIqama: string;
+        inputCostCenterName: string;
+        inputCostCenterNumber: string;
         testIdOrName: string;
         needBy: string;
         rowNote: string;
@@ -448,13 +495,18 @@ export const IntakeView: React.FC = () => {
         const employeeNo = String(row[0] || '').trim();
         const inputName = String(row[1] || '').trim();
         const inputIqama = String(row[2] || '').trim();
-        const rowNote = String(row[3] || 'Excel roster batch upload').trim();
+        const inputCostCenterName = String(row[3] || '').trim();
+        const inputCostCenterNumber = String(row[4] || '').trim();
+        const ccNote = [inputCostCenterNumber, inputCostCenterName].filter(Boolean).join(' - ');
+        const rowNote = ccNote ? `Cost Center: ${ccNote}` : 'Excel roster batch upload';
 
         if (employeeNo || inputIqama) {
           rowObjects.push({
             employeeNo,
             inputName,
             inputIqama,
+            inputCostCenterName,
+            inputCostCenterNumber,
             testIdOrName: bulkTestId || '5004955',
             needBy: '',
             rowNote
@@ -469,7 +521,7 @@ export const IntakeView: React.FC = () => {
 
       // Populate text representation for clipboard transparency
       const textRepresentation = rowObjects
-        .map((r) => `${r.employeeNo}\t${r.inputName}\t${r.inputIqama}\t${r.rowNote}`)
+        .map((r) => `${r.employeeNo}\t${r.inputName}\t${r.inputIqama}\t${r.inputCostCenterName}\t${r.inputCostCenterNumber}`)
         .join('\n');
       setBulkText(textRepresentation);
 
@@ -523,27 +575,31 @@ export const IntakeView: React.FC = () => {
     const templateData = [
       {
         'SAP ID': '11000016',
-        Name: 'Dasan Dewasam',
-        'Iqama / Passport': '2239993609',
-        Remark: 'Sadara Turnaround Gate Pass'
+        NAME: 'Dasan Dewasam',
+        IQAMA: '2239993609',
+        'COST CENTER NAME': 'Mechanical Maintenance',
+        'COST CENTER NUMBER': '0010000402'
       },
       {
         'SAP ID': '11000012',
-        Name: 'Hamza Baglody',
-        'Iqama / Passport': '2271079853',
-        Remark: 'SABIC Gate Pass Renewal'
+        NAME: 'Hamza Baglody',
+        IQAMA: '2271079853',
+        'COST CENTER NAME': 'Accounts Receivable',
+        'COST CENTER NUMBER': '0010000103'
       },
       {
         'SAP ID': '11000017',
-        Name: 'Jayakrishnan Akkuthparambil',
-        'Iqama / Passport': '2396643369',
-        Remark: 'PetroKemya Site Clearance'
+        NAME: 'Jayakrishnan Akkuthparambil',
+        IQAMA: '2396643369',
+        'COST CENTER NAME': 'Mechanical Maintenance',
+        'COST CENTER NUMBER': '0010000402'
       },
       {
         'SAP ID': '11000008',
-        Name: 'Abdul Aziz Sulaiman',
-        'Iqama / Passport': '2117017034',
-        Remark: 'Active Turnaround'
+        NAME: 'Abdul Aziz Sulaiman',
+        IQAMA: '2117017034',
+        'COST CENTER NAME': 'Corporate & Operations',
+        'COST CENTER NUMBER': '0010000135'
       }
     ];
 
@@ -551,8 +607,9 @@ export const IntakeView: React.FC = () => {
     ws['!cols'] = [
       { wch: 16 },
       { wch: 28 },
-      { wch: 20 },
-      { wch: 35 }
+      { wch: 18 },
+      { wch: 28 },
+      { wch: 22 }
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'ECC Clearance Roster');
@@ -574,13 +631,18 @@ export const IntakeView: React.FC = () => {
       const employeeNo = parts[0] || '';
       const inputName = parts[1] || '';
       const inputIqama = parts[2] || '';
-      const rowNote = parts[3] || 'Bulk roster upload';
+      const inputCostCenterName = parts[3] || '';
+      const inputCostCenterNumber = parts[4] || '';
+      const ccNote = [inputCostCenterNumber, inputCostCenterName].filter(Boolean).join(' - ');
+      const rowNote = ccNote ? `Cost Center: ${ccNote}` : 'Bulk roster upload';
 
       if (employeeNo || inputIqama) {
         rowObjects.push({
           employeeNo,
           inputName,
           inputIqama,
+          inputCostCenterName,
+          inputCostCenterNumber,
           testIdOrName: bulkTestId || '5004955',
           needBy: '',
           rowNote
@@ -593,11 +655,20 @@ export const IntakeView: React.FC = () => {
 
   const handleSubmitBulk = async () => {
     if (bulkSubmitting || bulkSubmitted) return;
+    const validRows = bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN');
+    const hasPerRowCostCenter = validRows.length > 0 && validRows.every(r => Boolean(r.inputCostCenterNumber || r.inputCostCenterName));
+    if (!bulkCostCenter.trim() && !hasPerRowCostCenter) {
+      alert(
+        bulkCcMode === 'PROJECT_ID'
+          ? 'Please enter a Project ID (or provide COST CENTER NUMBER in your Excel sheet) before submitting.'
+          : 'Please select a Cost Center (or provide COST CENTER NUMBER in your Excel sheet) before submitting.'
+      );
+      return;
+    }
     if (!bulkLocation) {
       alert('Please select the KSA Location (Eastern Region or Western Region) before submitting.');
       return;
     }
-    const validRows = bulkRows.filter(r => r.status === 'READY' || r.status === 'DUPLICATE_WARN');
     if (validRows.length === 0) {
       alert('No valid rows ready to submit.');
       return;
@@ -605,26 +676,39 @@ export const IntakeView: React.FC = () => {
 
     try {
       setBulkSubmitting(true);
-      const payload = validRows.map(r => ({
-        employeeNo: r.employee ? r.employee.employeeNo : r.employeeNo,
-        name: r.employee ? r.employee.name : r.inputName,
-        iqamaId: r.employee ? r.employee.iqamaId : r.inputIqama,
-        department: r.employee ? (r.employee.department || r.employee.division || 'PMTA') : 'PMTA',
-        testId: r.test ? r.test.id : (bulkTestId || '5004955'),
-        needByDate: r.needBy || undefined,
-        note: `[Location: ${bulkLocation}] ${r.note || 'Bulk roster upload'}`
-      }));
+      const bulkCcTag = bulkCcMode === 'PROJECT_ID' ? 'Project ID' : 'Cost Center';
+      const payload = validRows.map(r => {
+        const hasRowCc = Boolean(r.inputCostCenterNumber || r.inputCostCenterName);
+        const rowCc = hasRowCc
+          ? [r.inputCostCenterNumber, r.inputCostCenterName].filter(Boolean).join(' - ')
+          : bulkCostCenter.trim();
+        const tag = hasRowCc ? 'Cost Center' : bulkCcTag;
+        return {
+          employeeNo: r.employee ? r.employee.employeeNo : r.employeeNo,
+          name: r.employee ? r.employee.name : r.inputName,
+          iqamaId: r.employee ? r.employee.iqamaId : r.inputIqama,
+          department: r.employee ? (r.employee.department || r.employee.division || 'PMTA') : 'PMTA',
+          testId: r.test ? r.test.id : (bulkTestId || '5004955'),
+          needByDate: r.needBy || undefined,
+          note: `[${tag}: ${rowCc || bulkCostCenter.trim()}] [Location: ${bulkLocation}] ${r.note || 'Bulk roster upload'}`
+        };
+      });
 
+      const effectiveBatchCc = bulkCostCenter.trim() || validRows[0]?.inputCostCenterNumber || validRows[0]?.inputCostCenterName || '';
+      const batchPlantLabel = bulkCostCenter.trim() && bulkCcMode === 'PROJECT_ID'
+        ? `Project ID: ${bulkCostCenter.trim()} (${bulkLocation})`
+        : (effectiveBatchCc ? `${effectiveBatchCc} (${bulkLocation})` : bulkLocation);
       const res = await api.bulkCreateRequests({
         requests: payload,
         batchName: customBatchName.trim() || undefined,
         fileName: uploadedFileName || undefined,
-        plant: bulkLocation
+        plant: batchPlantLabel
       });
       setBulkSubmitted(true);
-      setBulkSuccess(`Successfully uploaded and queued ${res.data.count} medical clearance requests (${bulkLocation}) to Central Team!`);
+      setBulkSuccess(`Successfully uploaded and queued ${res.data.count} medical clearance requests (${effectiveBatchCc ? `${effectiveBatchCc} • ` : ''}${bulkLocation}) to Central Team!`);
       setBulkRows([]);
       setBulkText('');
+      setBulkCostCenter('');
       setBulkLocation('');
       setUploadedFileName('');
       setUploadedFileSize('');
@@ -894,26 +978,17 @@ export const IntakeView: React.FC = () => {
             <h2 className="text-[15px] font-semibold text-[#1B2430] mb-3.5">
               2. Test details
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-[1.4fr_1fr] gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="site-sel">
-                  Site / complex *
-                </label>
-                <SearchableSelect
-                  id="site-sel"
-                  value={clientSite}
-                  onChange={setClientSite}
-                  searchPlaceholder="Search site / complex..."
-                  options={[
-                    { value: 'Sadara Chemical Complex (Jubail)', label: 'Sadara Chemical Complex (Jubail)' },
-                    { value: 'SABIC Affiliates (Jubail/Yanbu)', label: 'SABIC Affiliates (Jubail / Yanbu)' },
-                    { value: 'Saudi Aramco (Ras Tanura/Berri)', label: 'Saudi Aramco (Ras Tanura / Berri)' },
-                    { value: 'PetroKemya Facilities', label: 'PetroKemya Petrochemical Plants' },
-                    { value: 'Royal Commission Jubail Projects', label: 'Royal Commission Industrial Projects' }
-                  ]}
-                  className="w-full border border-[#C5CED7] bg-white rounded-lg px-3 py-2 text-[13px] text-[#1B2430] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-medium"
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-[1.4fr_1fr] gap-3 items-end">
+              <CostCenterOrProjectField
+                id="cost-center-input"
+                mode={singleCcMode}
+                onModeChange={setSingleCcMode}
+                value={clientSite}
+                onChange={setClientSite}
+                costCenters={availableCostCenters}
+                labelClassName="text-xs font-semibold text-[#5A6472]"
+                inputClassName="w-full border bg-white rounded-lg px-3 py-2 text-[13px] min-h-[44px] focus:outline-none focus:border-secondary shadow-2xs font-semibold"
+              />
 
               <div>
                 <label className="block text-xs font-semibold text-[#5A6472] mb-1.5" htmlFor="needby-dt">
@@ -1154,8 +1229,8 @@ export const IntakeView: React.FC = () => {
               </div>
             )}
 
-            {/* Custom Batch Title, KSA Location & Medical Test Package */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+            {/* Custom Batch Title, Cost Center / Project ID, KSA Location & Medical Test Package */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4 items-end">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Bulk Batch / Campaign Name (Optional)
@@ -1164,10 +1239,19 @@ export const IntakeView: React.FC = () => {
                   type="text"
                   value={customBatchName}
                   onChange={(e) => setCustomBatchName(e.target.value)}
-                  placeholder="e.g. Yanpet Turnaround Team Q4, Sadara Turnaround..."
+                  placeholder="e.g. Turnaround Team Q4..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-secondary transition-all"
                 />
               </div>
+              <CostCenterOrProjectField
+                mode={bulkCcMode}
+                onModeChange={setBulkCcMode}
+                value={bulkCostCenter}
+                onChange={setBulkCostCenter}
+                costCenters={availableCostCenters}
+                labelClassName="text-[11px] font-bold text-slate-500 uppercase tracking-wider"
+                inputClassName="w-full border rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-secondary transition-all"
+              />
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Location (KSA Region) *
@@ -1241,11 +1325,12 @@ export const IntakeView: React.FC = () => {
                 <span className="font-bold text-slate-700">Expected Column Order in Excel / CSV:</span>
                 <span className="text-[11px] text-slate-400">Header row is detected and skipped automatically</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px] text-slate-600">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono text-[11px] text-slate-600">
                 <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">1. SAP ID</span>
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">2. Name</span>
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">3. Iqama / Passport</span>
-                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">4. Remark</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">2. NAME</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">3. IQAMA</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">4. COST CENTER NAME</span>
+                <span className="p-1.5 rounded bg-white border border-slate-200 text-center font-bold">5. COST CENTER NUMBER</span>
               </div>
             </div>
 
@@ -1336,7 +1421,7 @@ export const IntakeView: React.FC = () => {
                   rows={5}
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
-                  placeholder="Paste rows here from Excel... (e.g. 11000016 [TAB] Dasan Dewasam [TAB] 2239993609 [TAB] Turnaround)"
+                  placeholder="Paste rows here from Excel... (e.g. 11000016 [TAB] Dasan Dewasam [TAB] 2239993609 [TAB] Mechanical Maintenance [TAB] 0010000402)"
                   className="w-full font-mono bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-900 focus:outline-none focus:border-secondary"
                 ></textarea>
 
@@ -1532,7 +1617,7 @@ export const IntakeView: React.FC = () => {
             </div>
 
             <form onSubmit={handlePreBookSubmit} className="space-y-4 pt-2 border-t border-slate-100">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
                     Slots Needed (Headcount) *
@@ -1603,7 +1688,7 @@ export const IntakeView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
                     Location (KSA Region) *
@@ -1620,21 +1705,21 @@ export const IntakeView: React.FC = () => {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">
-                    Industrial Facility / Site
-                  </label>
-                  <input
-                    type="text"
-                    value={preBookPlant}
-                    onChange={(e) => {
-                      setPreBookPlant(e.target.value);
-                      setPreBookSubmitted(false);
-                    }}
-                    placeholder="e.g. Sadara Complex (Jubail) or Yanpet Petrochemical"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-secondary focus:bg-white"
-                  />
-                </div>
+                <CostCenterOrProjectField
+                  mode={preBookCcMode}
+                  onModeChange={(m) => {
+                    setPreBookCcMode(m);
+                    setPreBookSubmitted(false);
+                  }}
+                  value={preBookPlant}
+                  onChange={(val) => {
+                    setPreBookPlant(val);
+                    setPreBookSubmitted(false);
+                  }}
+                  costCenters={availableCostCenters}
+                  labelClassName="text-[11px] font-bold uppercase text-slate-500 tracking-wider"
+                  inputClassName="w-full border rounded-xl px-3.5 py-2.5 text-xs font-semibold focus:outline-none focus:border-secondary focus:bg-white"
+                />
 
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1.5">

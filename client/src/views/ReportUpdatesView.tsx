@@ -4,6 +4,16 @@ import { api } from '../api/client';
 import { SearchableSelect } from '../components/common/SearchableSelect';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
+import { BulkPdfDownloadModal } from '../components/reports/BulkPdfDownloadModal';
+import {
+  MonthlyReportModal,
+  MONTHLY_REPORT_HEADERS,
+  ResolvedOutcome,
+  resolveReportOutcome,
+  extractCostCenterFromRecord,
+  extractRequestedByFromRecord,
+  formatIssueDate
+} from '../components/reports/MonthlyReportModal';
 
 interface ReportUpdateItem {
   id: string;
@@ -14,12 +24,14 @@ interface ReportUpdateItem {
   employeeNo: string;
   iqamaId: string;
   department: string;
+  costCenter: string;
+  requestedBy: string;
   testName: string;
   testId: string;
   clinicName: string;
   clinicCode: string;
   status: 'COMPLETED' | 'PENDING';
-  fitness: '' | 'FIT' | 'CONDITIONAL' | 'UNFIT';
+  fitness: ResolvedOutcome;
   reportId?: string;
   testDate?: string;
   validUntil?: string;
@@ -62,16 +74,18 @@ export const ReportUpdatesView: React.FC = () => {
 
   // Standalone batch detail page filters
   const [detailSearch, setDetailSearch] = useState<string>('');
-  const [detailFitnessFilter, setDetailFitnessFilter] = useState<'ALL' | 'FIT' | 'CONDITIONAL' | 'UNFIT'>('ALL');
+  const [detailFitnessFilter, setDetailFitnessFilter] = useState<'ALL' | Exclude<ResolvedOutcome, ''>>('ALL');
 
   // Employee-wise filters (only completed reports)
   const [empSearch, setEmpSearch] = useState<string>('');
-  const [empFitnessFilter, setEmpFitnessFilter] = useState<'ALL' | 'FIT' | 'CONDITIONAL' | 'UNFIT'>('ALL');
+  const [empFitnessFilter, setEmpFitnessFilter] = useState<'ALL' | Exclude<ResolvedOutcome, ''>>('ALL');
   const [empBatchFilter, setEmpBatchFilter] = useState<string>('ALL');
 
   // Modals
   const [selectedPdfReport, setSelectedPdfReport] = useState<any>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<any>(null);
+  const [isBulkDownloadOpen, setIsBulkDownloadOpen] = useState<boolean>(false);
+  const [isMonthlyReportOpen, setIsMonthlyReportOpen] = useState<boolean>(false);
 
   const loadData = async (isSilent = false) => {
     try {
@@ -131,14 +145,7 @@ export const ReportUpdatesView: React.FC = () => {
       if (meta?.plant) company = meta.plant;
 
       const isCompleted = r.status === 'COMPLETED' || Boolean(r.report?.result);
-      const fitness: '' | 'FIT' | 'CONDITIONAL' | 'UNFIT' =
-        r.report?.result === 'FIT'
-          ? 'FIT'
-          : r.report?.result === 'CONDITIONAL'
-          ? 'CONDITIONAL'
-          : r.report?.result === 'UNFIT'
-          ? 'UNFIT'
-          : '';
+      const fitness: ResolvedOutcome = resolveReportOutcome(r.report);
 
       const fileUrl = r.report?.fileUrl || undefined;
       const fileName = fileUrl ? fileUrl.split('/').pop() : undefined;
@@ -152,6 +159,8 @@ export const ReportUpdatesView: React.FC = () => {
         employeeNo: r.employee?.employeeNo || r.employeeId || '—',
         iqamaId: r.employee?.iqamaId || r.employee?.nationalId || '—',
         department: r.employee?.department || r.department || '—',
+        costCenter: extractCostCenterFromRecord(r.note, r.employee, r.department),
+        requestedBy: extractRequestedByFromRecord(r),
         testName: r.test?.name || 'Medical Examination',
         testId: r.test?.id || r.testId || '5004955',
         clinicName: r.vendor?.name || 'Unassigned Clinic',
@@ -360,34 +369,17 @@ export const ReportUpdatesView: React.FC = () => {
     const sourceItems =
       customItems ||
       (viewMode === 'employee' ? filteredEmployees : filteredBatches.flatMap((b) => b.items));
-    const rows = sourceItems.map((i) => [
-      i.batchId,
-      i.employeeName,
+    const rows = sourceItems.map((i, idx) => [
+      String(idx + 1),
       i.employeeNo,
+      i.employeeName,
       i.iqamaId,
-      i.department,
-      i.testName,
+      i.costCenter,
+      i.fitness === 'ABSENT_NOT_ADDRESSED' ? 'Marked Absent (Did Not Attend)' : formatIssueDate(i.testDate),
       i.clinicName,
-      i.status,
-      i.fitness || 'Pending',
-      i.testDate || '',
-      i.validUntil || '',
-      i.fileName || 'No PDF'
+      i.requestedBy
     ]);
-    const header = [
-      'Batch ID',
-      'Employee Name',
-      'SAP ID',
-      'Iqama Number',
-      'Department',
-      'Medical Test',
-      'Clinic',
-      'Status',
-      'Fitness',
-      'Report Date',
-      'Valid Until',
-      'PDF File'
-    ];
+    const header = [...MONTHLY_REPORT_HEADERS];
     const csv = [header, ...rows]
       .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
       .join('\n');
@@ -395,9 +387,45 @@ export const ReportUpdatesView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${fileNamePrefix || 'medical-report-updates'}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `${fileNamePrefix || 'Monthly_Medical_Report'}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const renderStatusBadge = (fitness: ReportUpdateItem['fitness']) => {
+    if (fitness === 'FIT') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d]">
+          Completed
+        </span>
+      );
+    }
+    if (fitness === 'UNFIT' || fitness === 'CONDITIONAL') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#fde4e1] text-[#b42318]">
+          Not Cleared
+        </span>
+      );
+    }
+    if (fitness === 'CONSULTATION_NEEDED') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-100 text-purple-800">
+          Consultation
+        </span>
+      );
+    }
+    if (fitness === 'ABSENT_NOT_ADDRESSED') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200/80 text-slate-700">
+          Pending / Absent
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#fff1d6] text-[#a15c00]">
+        Pending
+      </span>
+    );
   };
 
   const renderFitnessBadge = (fitness: ReportUpdateItem['fitness']) => {
@@ -413,6 +441,20 @@ export const ReportUpdatesView: React.FC = () => {
       return (
         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-[#fff1d6] text-[#a15c00]">
           Restricted
+        </span>
+      );
+    }
+    if (fitness === 'CONSULTATION_NEEDED') {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-purple-100 text-purple-800">
+          Consultation Needed
+        </span>
+      );
+    }
+    if (fitness === 'ABSENT_NOT_ADDRESSED') {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-slate-200/80 text-slate-700">
+          Absent / Not Addressed
         </span>
       );
     }
@@ -452,14 +494,24 @@ export const ReportUpdatesView: React.FC = () => {
               <span>Refresh</span>
             </button>
             {selectedStandaloneBatch && (
-              <button
-                type="button"
-                onClick={() => handleExportCsv(filteredStandaloneItems, selectedStandaloneBatch.batchId)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
-              >
-                <span className="material-symbols-outlined text-[16px]">download</span>
-                <span>Export CSV</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkDownloadOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[16px]">folder_zip</span>
+                  <span>Bulk Download PDFs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportCsv(filteredStandaloneItems, selectedStandaloneBatch.batchId)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[16px]">download</span>
+                  <span>Export CSV</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -549,6 +601,8 @@ export const ReportUpdatesView: React.FC = () => {
                   <option value="FIT">Fit</option>
                   <option value="CONDITIONAL">Restricted</option>
                   <option value="UNFIT">Unfit</option>
+                  <option value="CONSULTATION_NEEDED">Consultation Needed</option>
+                  <option value="ABSENT_NOT_ADDRESSED">Absent / Not Addressed</option>
                 </select>
               </div>
             </div>
@@ -585,11 +639,7 @@ export const ReportUpdatesView: React.FC = () => {
                           <td className="py-3 px-3 font-mono font-semibold text-slate-800">{item.employeeNo}</td>
                           <td className="py-3 px-3 font-mono text-slate-600">{item.iqamaId}</td>
                           <td className="py-3 px-3 text-slate-700">{item.clinicName}</td>
-                          <td className="py-3 px-3">
-                            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d]">
-                              Completed
-                            </span>
-                          </td>
+                          <td className="py-3 px-3">{renderStatusBadge(item.fitness)}</td>
                           <td className="py-3 px-3">{renderFitnessBadge(item.fitness)}</td>
                           <td className="py-3 px-3 text-slate-600">{formatDate(item.testDate)}</td>
                           <td className="py-3 px-4 text-right">
@@ -639,6 +689,22 @@ export const ReportUpdatesView: React.FC = () => {
             onClose={() => setSelectedCertificate(null)}
           />
         )}
+
+        {selectedStandaloneBatch && (
+          <BulkPdfDownloadModal
+            isOpen={isBulkDownloadOpen}
+            onClose={() => setIsBulkDownloadOpen(false)}
+            defaultBatchId={selectedStandaloneBatch.batchId}
+            scopedBatchLabel={`${selectedStandaloneBatch.batchId} · ${selectedStandaloneBatch.testName}`}
+            scopedEmployees={selectedStandaloneBatch.items.map((item) => ({
+              id: item.id,
+              employeeNo: item.employeeNo,
+              name: item.employeeName,
+              iqamaId: item.iqamaId,
+              department: item.department
+            }))}
+          />
+        )}
       </div>
     );
   }
@@ -665,6 +731,22 @@ export const ReportUpdatesView: React.FC = () => {
                 refresh
               </span>
               <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMonthlyReportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-primary font-semibold text-xs shadow-2xs cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px] text-secondary">table_view</span>
+              <span>Monthly Report</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBulkDownloadOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs shadow-xs cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px]">folder_zip</span>
+              <span>Bulk Download PDFs</span>
             </button>
             <button
               type="button"
@@ -879,6 +961,8 @@ export const ReportUpdatesView: React.FC = () => {
               <option value="FIT">Fit</option>
               <option value="CONDITIONAL">Restricted</option>
               <option value="UNFIT">Unfit</option>
+              <option value="CONSULTATION_NEEDED">Consultation Needed</option>
+              <option value="ABSENT_NOT_ADDRESSED">Absent / Not Addressed</option>
             </select>
             <SearchableSelect
               value={empBatchFilter}
@@ -935,11 +1019,7 @@ export const ReportUpdatesView: React.FC = () => {
                         </td>
                         <td className="py-3 px-3 text-slate-700">{item.testName}</td>
                         <td className="py-3 px-3 text-slate-700">{item.clinicName}</td>
-                        <td className="py-3 px-3">
-                          <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#e2f5e8] text-[#17803d]">
-                            Completed
-                          </span>
-                        </td>
+                        <td className="py-3 px-3">{renderStatusBadge(item.fitness)}</td>
                         <td className="py-3 px-3">{renderFitnessBadge(item.fitness)}</td>
                         <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{formatDate(item.testDate)}</td>
                         <td className="py-3 px-4 text-right">
@@ -991,6 +1071,18 @@ export const ReportUpdatesView: React.FC = () => {
           onClose={() => setSelectedCertificate(null)}
         />
       )}
+
+      {/* Bulk PDF Reports Download Modal */}
+      <BulkPdfDownloadModal
+        isOpen={isBulkDownloadOpen}
+        onClose={() => setIsBulkDownloadOpen(false)}
+      />
+
+      {/* Monthly Medical Report Modal */}
+      <MonthlyReportModal
+        isOpen={isMonthlyReportOpen}
+        onClose={() => setIsMonthlyReportOpen(false)}
+      />
     </div>
   );
 };

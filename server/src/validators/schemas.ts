@@ -86,7 +86,15 @@ export const updateRequestSchema = z.object({
 
 export const submitReportResultSchema = z.object({
   requestId: z.string().min(1, 'requestId is required'),
-  result: z.enum(['FIT', 'UNFIT', 'FIT_WITH_RESTRICTION', 'CONDITIONAL', 'PENDING']),
+  result: z.enum([
+    'FIT',
+    'UNFIT',
+    'FIT_WITH_RESTRICTION',
+    'CONDITIONAL',
+    'PENDING',
+    'CONSULTATION_NEEDED',
+    'ABSENT_NOT_ADDRESSED'
+  ]),
   testDate: z.string().optional(),
   doctorName: z.string().optional(),
   remarks: z.any().optional(),

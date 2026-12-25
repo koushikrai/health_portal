@@ -8,6 +8,7 @@ import { FinanceDashboardView } from './views/FinanceDashboardView';
 import { IntakeView } from './views/IntakeView';
 import { SuppliersView } from './views/SuppliersView';
 import { RequestsQueueView } from './views/RequestsQueueView';
+import { SlotRequestDetailView } from './views/SlotRequestDetailView';
 import { ClinicPortalView } from './views/ClinicPortalView';
 import { InvoiceClearanceView } from './views/InvoiceClearanceView';
 import { AuditLogView } from './views/AuditLogView';
@@ -306,6 +307,8 @@ export function App() {
               />
               <Route path="/intake" element={<IntakeView />} />
               <Route path="/requests" element={<RequestsQueueView userRole={userRole} />} />
+              <Route path="/requests/batch/:batchId" element={<RequestsQueueView userRole={userRole} />} />
+              <Route path="/requests/slot/:slotId" element={<SlotRequestDetailView />} />
               <Route path="/reports" element={<ReportsView />} />
               <Route path="/report-updates" element={<ReportUpdatesView />} />
               <Route path="/report-updates/:batchId" element={<ReportUpdatesView />} />

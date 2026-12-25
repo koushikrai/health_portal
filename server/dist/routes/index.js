@@ -42,6 +42,7 @@ router.get('/employees/:id/eligibility', auth_1.authenticate, (0, auth_1.require
 // 4. Reference & Master Data
 // ==========================================
 router.get('/masters/departments', auth_1.authenticate, mastersController_1.MastersController.getDepartments);
+router.get('/masters/cost-centers', auth_1.authenticate, mastersController_1.MastersController.getCostCenters);
 router.get('/masters/locations', auth_1.authenticate, mastersController_1.MastersController.getLocations);
 router.get('/masters/rbac', auth_1.authenticate, mastersController_1.MastersController.getRbacMatrix);
 router.get('/masters/tests', auth_1.authenticate, mastersController_1.MastersController.getTests);
@@ -66,6 +67,7 @@ router.get('/reports', auth_1.authenticate, reportsController_1.ReportsControlle
 router.get('/clearance/workforce', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.HR, client_1.Role.REQUESTER, client_1.Role.CENTRAL, client_1.Role.FINANCE, client_1.Role.ADMIN]), reportsController_1.ReportsController.getWorkforceClearance);
 router.post('/reports', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.CLINIC]), (0, validate_1.validateBody)(schemas_1.submitReportResultSchema), reportsController_1.ReportsController.submitResult);
 router.post('/reports/bulk-upload', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.CLINIC]), reportsController_1.uploadReportsMulter.array('files', 150), reportsController_1.ReportsController.bulkUploadPdf);
+router.get('/reports/bulk-download', auth_1.authenticate, (0, auth_1.requireRole)([client_1.Role.HR, client_1.Role.REQUESTER, client_1.Role.CENTRAL, client_1.Role.CLINIC, client_1.Role.FINANCE, client_1.Role.ADMIN]), reportsController_1.ReportsController.bulkDownloadPdf);
 router.get('/reports/:id/certificate', auth_1.authenticate, reportsController_1.ReportsController.getCertificate);
 router.get('/reports/:id/file', auth_1.authenticate, reportsController_1.ReportsController.downloadReportFile);
 // ==========================================

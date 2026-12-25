@@ -30,7 +30,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', allowedRoles: ['HR', 'REQUESTER', 'CENTRAL', 'FINANCE', 'ADMIN'] },
     { id: 'intake', label: 'New Request & Pre-Booking', icon: 'add_circle', allowedRoles: ['HR', 'REQUESTER', 'ADMIN'] },
-    { id: 'slots', label: 'Slot Allocation Queue', icon: 'calendar_month', badge: 'Quota', allowedRoles: ['CENTRAL', 'ADMIN'] },
     { id: 'requests', label: 'Requests Queue', icon: 'assignment', badge: 'Active', allowedRoles: ['REQUESTER', 'CENTRAL', 'ADMIN'] },
     { id: 'reports', label: 'Medical Clearance', icon: 'verified_user', allowedRoles: ['REQUESTER', 'CENTRAL', 'ADMIN'] },
     { id: 'report-updates', label: 'Report Updates', icon: 'fact_check', allowedRoles: ['HR', 'ADMIN'] },

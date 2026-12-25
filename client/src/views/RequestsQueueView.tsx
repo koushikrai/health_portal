@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { SearchableSelect } from '../components/common/SearchableSelect';
 import { CertificateModal } from '../components/certificate/CertificateModal';
@@ -95,7 +95,9 @@ const Sparkline: React.FC<SparklineProps> = ({
 
 export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole = 'HR' }) => {
   const navigate = useNavigate();
+  const { batchId: routeBatchId } = useParams<{ batchId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const decodedRouteBatchId = routeBatchId ? decodeURIComponent(routeBatchId) : '';
 
   // Top-level Request Mode Toggle: 'standard' (Normally Requested) vs 'slots' (Booked Slots & Workforce Assignment)
   const [requestMode, setRequestMode] = useState<'standard' | 'slots'>(() =>
@@ -117,10 +119,16 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
 
   // Navigation & Unified Request Tracking Filter State (Date, Department, Request No.)
   const [selectedPlant, setSelectedPlant] = useState<'ALL' | 'YANPET' | 'SABIC' | 'SADARA'>('ALL');
-  const [selectedBatchId, setSelectedBatchId] = useState<string>('');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>(decodedRouteBatchId);
+  const [rowTypeFilter, setRowTypeFilter] = useState<'ALL' | 'REQUEST' | 'SLOT'>('ALL');
   const [batchSearch, setBatchSearch] = useState<string>('');
   const [batchDeptFilter, setBatchDeptFilter] = useState<string>('ALL');
   const [batchDateFilter, setBatchDateFilter] = useState<string>('');
+
+  // Keep selectedBatchId synced with URL /requests/batch/:batchId
+  useEffect(() => {
+    setSelectedBatchId(decodedRouteBatchId);
+  }, [decodedRouteBatchId]);
 
   // Table Filter & Sorting State
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'UNASSIGNED' | 'ASSIGNED' | 'EXPIRING' | 'WAITING' | 'SUBMITTED' | 'CANCELLED'>('ALL');
@@ -533,7 +541,7 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
     });
   }, [singleRequests, singleSearch]);
 
-  // Unique Departments across all unified clearance batches (for Department filter)
+  // Unique Departments across all unified clearance batches & slot requests (for Department filter)
   const batchDepartments = useMemo(() => {
     const set = new Set<string>();
     batches.forEach((b) => {
@@ -541,8 +549,11 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
         if (e.dept) set.add(e.dept);
       });
     });
+    slotQueue.forEach((s: any) => {
+      if (s.department) set.add(s.department);
+    });
     return Array.from(set).sort();
-  }, [batches]);
+  }, [batches, slotQueue]);
 
   // Filter Batches by Plant, Request No./Search, Department, and Date
   const filteredBatches = useMemo(() => {
@@ -632,10 +643,98 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
   const batchListScrollRef = useRef<HTMLDivElement | null>(null);
   const slotListScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const batchListSlice = useInfiniteSlice(filteredBatches, {
-    initialCount: 10,
-    step: 8,
-    resetKey: `${selectedPlant}|${batchSearch}`
+  // Unified Clearance Table Rows: merges Standard/Bulk Requests AND Slot Allocation Quotas
+  const unifiedClearanceRows = useMemo(() => {
+    const slotIdSet = new Set<string>(slotQueue.map((s: any) => s.id));
+
+    const slotRows = slotQueue
+      .filter((s: any) => {
+        if (rowTypeFilter === 'REQUEST') return false;
+        if (selectedPlant !== 'ALL') {
+          const hay = `${s.plant || ''} ${s.title || ''} ${s.department || ''}`.toLowerCase();
+          if (!hay.includes(selectedPlant.toLowerCase())) return false;
+        }
+        if (batchDeptFilter !== 'ALL') {
+          if ((s.department || '').toLowerCase() !== batchDeptFilter.toLowerCase()) return false;
+        }
+        if (batchDateFilter) {
+          const created = s.createdAt ? new Date(s.createdAt).toISOString().slice(0, 10) : '';
+          if (created !== batchDateFilter) return false;
+        }
+        if (batchSearch.trim()) {
+          const q = batchSearch.toLowerCase().trim();
+          return (
+            String(s.id || '').toLowerCase().includes(q) ||
+            String(s.title || '').toLowerCase().includes(q) ||
+            String(s.plant || '').toLowerCase().includes(q) ||
+            String(s.department || '').toLowerCase().includes(q) ||
+            String(s.test?.name || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .map((s: any) => {
+        const allocatedToClinics = Array.isArray(s.allocations)
+          ? s.allocations.reduce((sum: number, a: any) => sum + (Number(a.allocatedSlots) || 0), 0)
+          : s.allocations && typeof s.allocations === 'object'
+          ? Object.values(s.allocations).reduce((sum: number, v: any) => sum + (Number(v) || 0), 0)
+          : Number(s.allocatedSlots) || 0;
+        const assignedWorkforce = Number(s.assignedCount ?? s.assignedSlots ?? 0);
+        const totalSlots = Number(s.requestedSlots) || 0;
+        return {
+          rowKind: 'SLOT' as const,
+          id: s.id,
+          title: s.title || s.test?.name || 'Pre-Booked Slot Quota',
+          plant: s.plant || s.department || 'Slot Reservation',
+          requestedDate: s.createdAt
+            ? new Date(s.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+            : 'Recent',
+          protocolType: 'Slot Allocation Quota',
+          assignedCount: assignedWorkforce,
+          allocatedToClinics,
+          totalEmployees: totalSlots,
+          slotStatus: s.status || 'PENDING',
+          sortTs: s.createdAt ? new Date(s.createdAt).getTime() : 0
+        };
+      });
+
+    const requestRows = filteredBatches
+      .filter((b) => {
+        if (rowTypeFilter === 'SLOT') return false;
+        // Avoid duplicating a slot request ID that is already rendered as a SLOT row
+        if (slotIdSet.has(b.id)) return false;
+        return true;
+      })
+      .map((b) => {
+        const latestTs = b.employees.reduce((max, e) => {
+          const ts = e.rawRequest?.createdAt ? new Date(e.rawRequest.createdAt).getTime() : 0;
+          return ts > max ? ts : max;
+        }, 0);
+        return {
+          rowKind: 'REQUEST' as const,
+          id: b.id,
+          title: b.title,
+          plant: b.plant,
+          requestedDate: b.requestedDate,
+          protocolType: b.protocolType,
+          assignedCount: b.assignedCount,
+          allocatedToClinics: b.assignedCount,
+          totalEmployees: b.totalEmployees,
+          slotStatus: '',
+          sortTs: latestTs
+        };
+      });
+
+    return [...slotRows, ...requestRows].sort((a, b) => {
+      if (b.sortTs !== a.sortTs) return b.sortTs - a.sortTs;
+      return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
+    });
+  }, [slotQueue, filteredBatches, rowTypeFilter, selectedPlant, batchDeptFilter, batchDateFilter, batchSearch]);
+
+  const batchListSlice = useInfiniteSlice(unifiedClearanceRows, {
+    initialCount: 15,
+    step: 10,
+    resetKey: `${selectedPlant}|${batchSearch}|${batchDeptFilter}|${batchDateFilter}|${rowTypeFilter}`
   });
 
   const slotListSlice = useInfiniteSlice(filteredSlotQueue, {
@@ -1196,7 +1295,7 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
           </div>
 
           <div className="lg:col-span-2 flex items-center justify-end gap-2">
-            {(batchSearch || batchDeptFilter !== 'ALL' || batchDateFilter || selectedPlant !== 'ALL') && (
+            {(batchSearch || batchDeptFilter !== 'ALL' || batchDateFilter || selectedPlant !== 'ALL' || rowTypeFilter !== 'ALL') && (
               <button
                 type="button"
                 onClick={() => {
@@ -1204,21 +1303,13 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
                   setBatchDeptFilter('ALL');
                   setBatchDateFilter('');
                   setSelectedPlant('ALL');
+                  setRowTypeFilter('ALL');
                 }}
                 className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
                 Reset
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => navigate('/slots?tab=slot-requested')}
-              className="px-3 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-secondary border border-orange-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
-              title="Manage slot allocations & workforce in Slot Allocation Queue"
-            >
-              <span className="material-symbols-outlined text-[15px]">calendar_month</span>
-              <span>Slot Queue</span>
-            </button>
           </div>
         </div>
       </div>
@@ -1267,13 +1358,35 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-4 w-full">
           {/* Header & Search */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-display font-extrabold text-sm text-slate-900">
                 Clearance Requests
               </h2>
               <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-xs">
-                {filteredBatches.length}
+                {unifiedClearanceRows.length}
               </span>
+              <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200 ml-1">
+                {(
+                  [
+                    { id: 'ALL', label: 'All' },
+                    { id: 'REQUEST', label: 'Requests' },
+                    { id: 'SLOT', label: `Slot Allocations (${slotQueue.length})` }
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setRowTypeFilter(pill.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                      rowTypeFilter === pill.id
+                        ? 'bg-primary text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -1324,18 +1437,32 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
                   </tr>
                 ) : (
                   batchListSlice.visibleItems.map((batch) => {
+                    const isSlot = batch.rowKind === 'SLOT';
                     const percent =
                       batch.totalEmployees > 0 ? Math.round((batch.assignedCount / batch.totalEmployees) * 100) : 0;
                     return (
                       <tr
-                        key={batch.id}
-                        onClick={() => setSelectedBatchId(batch.id)}
+                        key={`${batch.rowKind}-${batch.id}`}
+                        onClick={() => {
+                          if (isSlot) {
+                            navigate(`/requests/slot/${encodeURIComponent(batch.id)}`);
+                          } else {
+                            navigate(`/requests/batch/${encodeURIComponent(batch.id)}`);
+                          }
+                        }}
                         className="hover:bg-[#FFF3EA]/50 cursor-pointer transition-colors group"
                       >
                         <td className="py-3 px-3.5">
-                          <span className="font-mono text-[11.5px] font-extrabold text-primary bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                            {batch.id}
-                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-[11.5px] font-extrabold text-primary bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                              {batch.id}
+                            </span>
+                            {isSlot && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 text-secondary border border-orange-200 whitespace-nowrap">
+                                Slot Quota
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-bold text-slate-900 group-hover:text-secondary transition-colors">
@@ -1350,7 +1477,9 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
                             <span className="font-mono font-bold text-slate-800">
                               {batch.assignedCount} / {batch.totalEmployees}
                             </span>
-                            <span className="text-slate-500">{percent}% assigned</span>
+                            <span className="text-slate-500">
+                              {isSlot ? `${batch.allocatedToClinics}/${batch.totalEmployees} split` : `${percent}% assigned`}
+                            </span>
                           </div>
                           <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div
@@ -1360,21 +1489,43 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
                           </div>
                         </td>
                         <td className="py-3 px-3">
-                          <span
-                            className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
-                              batch.assignedCount === batch.totalEmployees
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          {isSlot ? (
+                            <span
+                              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                                batch.slotStatus === 'FINALIZED'
+                                  ? 'bg-emerald-600 text-white border-emerald-700'
+                                  : batch.assignedCount >= batch.totalEmployees && batch.totalEmployees > 0
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : batch.allocatedToClinics > 0
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {batch.slotStatus === 'FINALIZED'
+                                ? 'Finalized & Locked'
+                                : batch.assignedCount >= batch.totalEmployees && batch.totalEmployees > 0
+                                ? 'Fully Assigned'
+                                : batch.allocatedToClinics > 0
+                                ? `Allocated (${batch.assignedCount}/${batch.totalEmployees} staff)`
+                                : 'Needs Clinic Split'}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                                batch.assignedCount === batch.totalEmployees
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : batch.assignedCount > 0
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {batch.assignedCount === batch.totalEmployees
+                                ? 'Assigned'
                                 : batch.assignedCount > 0
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
-                          >
-                            {batch.assignedCount === batch.totalEmployees
-                              ? 'Assigned'
-                              : batch.assignedCount > 0
-                              ? `Assigned (${batch.assignedCount}/${batch.totalEmployees})`
-                              : 'Not assigned'}
-                          </span>
+                                ? `Assigned (${batch.assignedCount}/${batch.totalEmployees})`
+                                : 'Not assigned'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3.5 text-right">
                           <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 group-hover:bg-secondary text-slate-700 group-hover:text-white font-semibold text-xs transition-colors whitespace-nowrap">
@@ -1406,11 +1557,11 @@ export const RequestsQueueView: React.FC<RequestsQueueViewProps> = ({ userRole =
         <div>
           <button
             type="button"
-            onClick={() => setSelectedBatchId('')}
+            onClick={() => navigate('/requests')}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs shadow-2xs transition-colors cursor-pointer"
           >
             <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-            <span>Back to All Batches</span>
+            <span>Back to All Requests</span>
           </button>
         </div>
 

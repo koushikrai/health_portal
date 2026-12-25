@@ -7,6 +7,8 @@ export interface SlotAllocationWorkspaceProps {
   slotId: string;
   isActive?: boolean;
   inline?: boolean;
+  hideHeader?: boolean;
+  isFinalized?: boolean;
   onClose?: () => void;
   onAssignmentUpdated?: () => void;
   onGoToSlotPortal?: () => void;
@@ -43,6 +45,8 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
   slotId,
   isActive = true,
   inline = false,
+  hideHeader = false,
+  isFinalized = false,
   onClose,
   onAssignmentUpdated,
   onGoToSlotPortal
@@ -307,10 +311,6 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
       showFeedback('error', 'Please select at least one employee from the roster table.');
       return;
     }
-    if (!targetKsaLocation) {
-      showFeedback('error', 'Please select the KSA Location (Eastern Region or Western Region) before assigning.');
-      return;
-    }
 
     const selectedList = rosterEmployees.filter((emp) =>
       selectedCandidateIds.has(emp.id || emp.employeeNo)
@@ -401,13 +401,17 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
 
     try {
       setSubmittingBatch(true);
+      const slotNoteStr = typeof slotData?.note === 'string' ? slotData.note : '';
+      const locFromNote = slotNoteStr.match(/\[Location:\s*([^\]]+)\]/i)?.[1]?.trim();
+      const inheritedLocation =
+        targetKsaLocation || locFromNote || slotData?.plant || 'Eastern Region (KSA)';
       const res = await api.assignBulkToSlot(slotId, {
         employees: payloadEmployees,
         vendorId: targetClinicAllocation,
         apptDate: effectiveDate || undefined,
         note: options?.override
-          ? `[Location: ${targetKsaLocation}] Batch slot booking assignment [OVERRIDE: ${slotOverrideReason}] for ${slotData?.title || slotId}`
-          : `[Location: ${targetKsaLocation}] Batch slot booking assignment for ${slotData?.title || slotId}`,
+          ? `[Location: ${inheritedLocation}] Batch slot booking assignment [OVERRIDE: ${slotOverrideReason}] for ${slotData?.title || slotId}`
+          : `[Location: ${inheritedLocation}] Batch slot booking assignment for ${slotData?.title || slotId}`,
         override: options?.override,
         excludeDuplicates: options?.excludeDuplicates
       });
@@ -484,7 +488,45 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
     }
   };
 
-  // Handle Excel Upload
+  // Excel Upload Parsed State
+  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadedBadges, setUploadedBadges] = useState<string[]>([]);
+
+  // Download standard 5-column Excel template (.xlsx)
+  const handleDownloadSlotTemplate = () => {
+    const sampleRows = [
+      {
+        'SAP ID': '11000008',
+        'NAME': 'Mohammed Al-Qahtani',
+        'IQAMA': '2392277099',
+        'COST CENTER NAME': 'Mechanical Maintenance',
+        'COST CENTER NUMBER': '0010000402'
+      },
+      {
+        'SAP ID': '11000012',
+        'NAME': 'Tariq Al-Harbi',
+        'IQAMA': '2392794695',
+        'COST CENTER NAME': 'Accounts Receivable',
+        'COST CENTER NUMBER': '0010000103'
+      },
+      {
+        'SAP ID': '11000015',
+        'NAME': 'Faisal Al-Mutairi',
+        'IQAMA': '2395273727',
+        'COST CENTER NAME': 'Corporate & Operations',
+        'COST CENTER NUMBER': '0010000135'
+      }
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows, {
+      header: ['SAP ID', 'NAME', 'IQAMA', 'COST CENTER NAME', 'COST CENTER NUMBER']
+    });
+    ws['!cols'] = [{ wch: 14 }, { wch: 26 }, { wch: 16 }, { wch: 28 }, { wch: 22 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Slot Workforce');
+    XLSX.writeFile(wb, 'ECC_Slot_Workforce_Template.xlsx');
+  };
+
+  // Handle Excel Upload (supports 5-column format: SAP ID, NAME, IQAMA, COST CENTER NAME, COST CENTER NUMBER)
   const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -500,18 +542,26 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
 
         const badges: string[] = [];
         data.forEach((row, idx) => {
-          if (idx === 0) return; // Header
-          if (Array.isArray(row) && row[0]) {
-            badges.push(String(row[0]).trim());
+          if (!Array.isArray(row) || row.every((c) => !String(c || '').trim())) return;
+          const col0 = String(row[0] || '').trim();
+          const col2 = String(row[2] || '').trim();
+          // Skip header row automatically
+          if (idx === 0 && /sap|badge|emp|id|iqama|name/i.test(col0)) return;
+          const identifier = col0 || col2;
+          if (identifier) {
+            badges.push(identifier);
           }
         });
 
         if (badges.length > 0) {
+          setUploadedFileName(file.name);
+          setUploadedBadges(badges);
           setPastedBadges(badges.join('\n'));
-          setActiveTab('bulk');
-          showFeedback('success', `Imported ${badges.length} employee badge numbers from ${file.name}!`);
+          showFeedback('success', `Parsed ${badges.length} employee record(s) from ${file.name}. Click "Assign Uploaded Workforce" below to confirm.`);
         } else {
-          showFeedback('error', 'No employee numbers found in uploaded file.');
+          setUploadedFileName('');
+          setUploadedBadges([]);
+          showFeedback('error', 'No SAP IDs or Iqama numbers found in uploaded file.');
         }
       } catch (err: any) {
         showFeedback('error', 'Failed to read spreadsheet: ' + err.message);
@@ -676,7 +726,8 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
           : 'bg-white rounded-3xl max-w-7xl 2xl:max-w-[1680px] w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh] animate-in zoom-in-95 duration-150'
       }
     >
-      {/* 1. TOP HEADER (Matching Left & Right Screen Headers in Image 1) */}
+      {/* 1. TOP HEADER (Hidden when embedded under unified SlotRequestDetailView header) */}
+      {!hideHeader && (
       <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white shrink-0">
         <div className="flex items-center gap-3.5">
           <div className="h-10 w-10 rounded-2xl bg-orange-50 text-orange-600 border border-orange-200 flex items-center justify-center shrink-0 shadow-2xs">
@@ -754,72 +805,7 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
           )}
         </div>
       </div>
-
-      {/* 2. SLOT QUOTA FULFILLMENT KPI STRIP (Matching Image 1 Exactly) */}
-      <div className="bg-[#FAFBFD] border-b border-slate-200 px-6 py-3.5 shrink-0">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center">
-          {/* Card 1: Main Fulfillment Metric */}
-          <div className="md:col-span-4 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              Slot Quota Fulfillment
-            </span>
-            <div className="mt-0.5 flex items-baseline gap-2">
-              <span className="font-display font-black text-2xl text-slate-900">
-                {totalAssigned}{' '}
-                <span className="text-xs font-semibold text-slate-400">/ {requestedSlots} Assigned</span>
-              </span>
-              <span
-                className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                  remainingSlots === 0
-                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                    : 'bg-amber-100 text-amber-900 border border-amber-200'
-                }`}
-              >
-                {remainingSlots === 0 ? 'Quota Fully Fulfilled' : `${remainingSlots} slots remaining`}
-              </span>
-            </div>
-          </div>
-
-          {/* Cards 2, 3, 4: Quota Breakdown Numbers */}
-          <div className="md:col-span-4 grid grid-cols-3 gap-2 text-center">
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-              <div className="text-[10px] font-bold text-slate-400 uppercase">Total Quota</div>
-              <div className="text-base font-black text-slate-900 mt-0.5">{requestedSlots} pax</div>
-            </div>
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-              <div className="text-[10px] font-bold text-slate-400 uppercase">Assigned</div>
-              <div className="text-base font-black text-orange-600 mt-0.5">{totalAssigned} pax</div>
-            </div>
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-              <div className="text-[10px] font-bold text-slate-400 uppercase">Available</div>
-              <div className="text-base font-black text-emerald-600 mt-0.5">{remainingSlots} slots</div>
-            </div>
-          </div>
-
-          {/* Card 5: Progress Bar & Target Date */}
-          <div className="md:col-span-4 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-bold text-slate-600 text-[11px]">Allocation Progress</span>
-              <span className="font-bold text-emerald-600 text-xs">{percentAssigned}% Completed</span>
-            </div>
-            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-                style={{ width: `${percentAssigned}%` }}
-              ></div>
-            </div>
-            <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium mt-1.5">
-              <span>Contract Cap: {requestedSlots} pax</span>
-              <span>
-                Target:{' '}
-                {slotData?.needByDate
-                  ? new Date(slotData.needByDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-                  : '20 Nov 2026'}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Feedback Banner */}
       {feedbackMessage && (
@@ -837,7 +823,7 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
         </div>
       )}
 
-      {/* 3. TABS NAVIGATION & EXPORT BAR (Matching Image 1) */}
+      {/* 3. TABS NAVIGATION, COMPACT QUOTA METRICS & EXPORT BAR */}
       <div className="px-6 pt-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -856,19 +842,6 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                 Active
               </span>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('bulk')}
-            className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'bulk'
-                ? 'border-orange-500 text-orange-600 bg-orange-50/40 rounded-t-lg'
-                : 'border-transparent text-slate-500 hover:text-slate-900'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[17px]">group_add</span>
-            <span>Assign Bulk List</span>
           </button>
 
           <button
@@ -901,16 +874,41 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
           </button>
         </div>
 
-        {/* Right side: Export Dispatch Sheet Button */}
-        <button
-          type="button"
-          onClick={handleExportDispatch}
-          className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors mb-2 sm:mb-0"
-          title="Export dispatch manifest Excel spreadsheet"
-        >
-          <span className="material-symbols-outlined text-[16px] text-slate-500">download</span>
-          <span>Export Dispatch Sheet</span>
-        </button>
+        {/* Right side: Inline Quota Summary, Progress Bar & Export Dispatch Sheet */}
+        <div className="flex items-center gap-2.5 flex-wrap pb-2">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Quota</span>
+            <span className="font-display font-black text-sm text-slate-900 leading-none">
+              {totalAssigned}
+              <span className="text-[11px] font-semibold text-slate-400">/{requestedSlots}</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 w-48">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[10px] mb-1">
+                <span className="font-bold text-slate-500">Progress</span>
+                <span className="font-bold text-emerald-600">{percentAssigned}%</span>
+              </div>
+              <div className="h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+                  style={{ width: `${percentAssigned}%` }}
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportDispatch}
+            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+            title="Export dispatch manifest Excel spreadsheet"
+          >
+            <span className="material-symbols-outlined text-[16px] text-slate-500">download</span>
+            <span>Export Dispatch Sheet</span>
+          </button>
+        </div>
       </div>
 
       {/* 4. MAIN TWO-COLUMN BODY LAYOUT */}
@@ -928,61 +926,12 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                 {/* 5. BATCH ASSIGNMENT CONFIGURATION CARD (Moved to Top as Requested) */}
                 <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-orange-500"></span>
-                        <h4 className="font-display font-black text-xs uppercase tracking-wider text-slate-900">
-                          Batch Assignment Configuration for Selected Personnel ({selectedCount})
-                        </h4>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Applies to: <span className="font-semibold text-slate-700">{selectedNamesPreview}</span>
-                      </p>
-                    </div>
+                    <h4 className="font-display font-black text-xs uppercase tracking-wider text-slate-900">
+                      Batch Assignment Configuration for Selected Personnel
+                    </h4>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                        Department
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={
-                          selectedCount > 0
-                            ? Array.from(
-                                new Set(
-                                  rosterEmployees
-                                    .filter((emp) => selectedCandidateIds.has(emp.id || emp.employeeNo))
-                                    .map((emp) => emp.department || emp.division || 'Unassigned')
-                                )
-                              ).join(', ')
-                            : ''
-                        }
-                        placeholder="Auto-populated from SAP ID"
-                        className="w-full bg-slate-100/80 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 cursor-not-allowed focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                        Location (KSA Region) *
-                      </label>
-                      <SearchableSelect
-                        value={targetKsaLocation}
-                        onChange={setTargetKsaLocation}
-                        placeholder="Select KSA Location..."
-                        searchPlaceholder="Search KSA location..."
-                        options={availableLocations.map((loc) => ({ value: loc.name, label: loc.name }))}
-                        className={`w-full border rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-orange-500 focus:bg-white shadow-2xs ${
-                          !targetKsaLocation
-                            ? 'bg-amber-50/40 border-amber-300 text-slate-500'
-                            : 'bg-slate-50 border-slate-200 text-slate-800'
-                        }`}
-                      />
-                    </div>
-
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                         Target Clinic Allocation
@@ -1015,61 +964,26 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                    <div className="text-xs text-slate-500">
-                      {remainingSlots === 0 ? (
-                        <span className="text-emerald-700 font-bold flex items-center gap-1.5">
-                          <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                          <span>All {requestedSlots} quota slots have been fulfilled. No additional personnel required.</span>
-                        </span>
-                      ) : (
-                        <>
-                          Ready to assign <strong className="text-slate-800">{selectedCount} personnel</strong> into{' '}
-                          <strong className="text-slate-800">{remainingSlots} remaining quota slots</strong>.{' '}
-                          <span className="text-slate-400">
-                            Post-action remaining: {postActionRemaining} slots across {clinicStats.length || 4} clinics.
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCandidateIds(new Set())}
-                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer transition-colors shadow-2xs"
-                      >
-                        Save as Draft
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmBatchAssign()}
-                        disabled={submittingBatch || selectedCount === 0 || remainingSlots === 0}
-                        className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-all disabled:opacity-50"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">group_add</span>
-                        <span>
-                          {submittingBatch ? 'Assigning...' : `Confirm & Assign ${selectedCount} Employees`}
-                        </span>
-                      </button>
-                    </div>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCandidateIds(new Set())}
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer transition-colors shadow-2xs"
+                    >
+                      Save as Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmBatchAssign()}
+                      disabled={isFinalized || submittingBatch || selectedCount === 0 || remainingSlots === 0}
+                      className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-all disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">group_add</span>
+                      <span>
+                        {submittingBatch ? 'Assigning...' : `Confirm & Assign ${selectedCount} Employees`}
+                      </span>
+                    </button>
                   </div>
-                </div>
-
-                {/* Footer Stats Strip (Matching Image 1 Left Screen) */}
-                <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200/80 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2 font-mono">
-                  <div>
-                    <span>Total Quota: <strong>{requestedSlots}</strong></span>
-                    <span className="mx-2">&bull;</span>
-                    <span>Assigned: <strong className="text-orange-700">{totalAssigned}</strong></span>
-                    <span className="mx-2">&bull;</span>
-                    <span>In This Batch: <strong className="text-slate-900">{selectedCount}</strong></span>
-                    <span className="mx-2">&bull;</span>
-                    <span>Remaining Vacant: <strong className="text-emerald-700">{postActionRemaining}</strong></span>
-                  </div>
-                  <span className="text-[10px] text-slate-400">
-                    Auto-validated against PMTA clinical constraints &amp; contracted clinic quotas.
-                  </span>
                 </div>
 
                 {/* Search, Department & Filter Controls */}
@@ -1426,20 +1340,48 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
             {/* TAB 3: Upload Excel                                          */}
             {/* ------------------------------------------------------------- */}
             {activeTab === 'upload' && (
-              <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-2xs text-center space-y-4">
-                <div className="h-16 w-16 rounded-3xl bg-orange-50 text-orange-600 border border-orange-200 flex items-center justify-center mx-auto shadow-sm">
-                  <span className="material-symbols-outlined text-3xl">upload_file</span>
-                </div>
-                <div>
-                  <h4 className="font-display font-black text-base text-slate-900">
-                    Upload Workforce Excel / CSV Roster
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                    Upload a spreadsheet containing employee badge numbers or Iqama IDs to instantly match and batch-assign to this slot quota.
-                  </p>
+              <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-2xs space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                  <div className="flex items-center gap-3">
+                    <div className="h-11 w-11 rounded-2xl bg-orange-50 text-orange-600 border border-orange-200 flex items-center justify-center shrink-0 shadow-2xs">
+                      <span className="material-symbols-outlined text-2xl">upload_file</span>
+                    </div>
+                    <div>
+                      <h4 className="font-display font-black text-base text-slate-900">
+                        Upload Workforce Excel / CSV Roster
+                      </h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Upload a spreadsheet using the 5-column format below to match and batch-assign employees to this slot quota.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSlotTemplate}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-primary font-bold text-xs shadow-2xs cursor-pointer transition-colors shrink-0 self-start sm:self-auto"
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-secondary">download</span>
+                    <span>Download Template (.xlsx)</span>
+                  </button>
                 </div>
 
-                <div className="max-w-md mx-auto border-2 border-dashed border-slate-300 hover:border-orange-500 rounded-2xl p-6 transition-colors bg-slate-50/50">
+                {/* Expected Column Order Guide */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-slate-700">Expected Column Order in Excel / CSV:</span>
+                    <span className="text-slate-400">Header row is detected and skipped automatically</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                    <span className="p-1.5 rounded-lg bg-white border border-slate-200 text-center font-bold text-slate-700">1. SAP ID</span>
+                    <span className="p-1.5 rounded-lg bg-white border border-slate-200 text-center font-bold text-slate-700">2. NAME</span>
+                    <span className="p-1.5 rounded-lg bg-white border border-slate-200 text-center font-bold text-slate-700">3. IQAMA</span>
+                    <span className="p-1.5 rounded-lg bg-white border border-slate-200 text-center font-bold text-slate-700">4. COST CENTER NAME</span>
+                    <span className="p-1.5 rounded-lg bg-white border border-slate-200 text-center font-bold text-slate-700">5. COST CENTER NUMBER</span>
+                  </div>
+                </div>
+
+                {/* File Dropzone */}
+                <div className="border-2 border-dashed border-slate-300 hover:border-orange-500 rounded-2xl p-6 transition-colors bg-slate-50/50 text-center">
                   <input
                     type="file"
                     id="excel-file-input"
@@ -1455,6 +1397,41 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                     <div className="text-[10px] text-slate-400">Supported formats: .XLSX, .XLS, .CSV</div>
                   </label>
                 </div>
+
+                {/* Parsed File Confirmation Bar */}
+                {uploadedBadges.length > 0 && (
+                  <div className="p-4 rounded-xl bg-emerald-50/80 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-emerald-900">
+                      <span className="font-bold">{uploadedFileName}</span> — Ready to assign{' '}
+                      <strong className="font-mono">{uploadedBadges.length}</strong> employee(s) into this slot quota.
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadedFileName('');
+                          setUploadedBadges([]);
+                          setPastedBadges('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900 font-semibold text-xs cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submittingBatch}
+                        onClick={async () => {
+                          await handleBulkPasteAssign();
+                          setUploadedFileName('');
+                          setUploadedBadges([]);
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-secondary hover:bg-secondary-hover disabled:opacity-50 text-white font-bold text-xs shadow-xs cursor-pointer"
+                      >
+                        {submittingBatch ? 'Assigning...' : `Assign ${uploadedBadges.length} Uploaded Employee(s)`}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1539,8 +1516,9 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={isFinalized}
                         onClick={() => setShowSplitModal(true)}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <span className="material-symbols-outlined text-[14px]">sync_alt</span>
                         <span>Reassign Clinic</span>
@@ -1548,12 +1526,13 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => {
+                          if (isFinalized) return;
                           if (assignments.length > 0) {
                             handleUnassignEmployee(assignments[0].requestId, assignments[0].name);
                           }
                         }}
-                        disabled={assignments.length === 0}
-                        className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        disabled={isFinalized || assignments.length === 0}
+                        className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <span className="material-symbols-outlined text-[14px]">delete</span>
                         <span>Remove / Unassign</span>
@@ -1814,9 +1793,6 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                 <h4 className="font-display font-black text-xs text-slate-900 tracking-tight">
                   Approved Clinics Capacity &amp; Distribution
                 </h4>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                  {clinicStats.length || 4} Active
-                </span>
               </div>
 
               {/* Clinic Search Input */}
@@ -1892,11 +1868,8 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                         </div>
                       </div>
 
-                      {/* Card Footer: Cap & Filter Roster Link */}
-                      <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10px]">
-                        <span className="text-slate-400 font-mono">
-                          Cap: {cap} / {requestedSlots}
-                        </span>
+                      {/* Card Footer: Filter Roster Link */}
+                      <div className="flex items-center justify-end pt-1 border-t border-slate-100 text-[10px]">
                         <button
                           type="button"
                           onClick={() => {
@@ -1931,14 +1904,16 @@ export const SlotAllocationWorkspace: React.FC<SlotAllocationWorkspaceProps> = (
                   <strong className="text-emerald-700">{remainingSlots} slots</strong>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowSplitModal(true)}
-                  className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-orange-500 hover:bg-orange-50/50 text-slate-700 hover:text-orange-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
-                >
-                  <span className="material-symbols-outlined text-[16px]">add_circle</span>
-                  <span>Request Additional Clinic Quota</span>
-                </button>
+                {!isFinalized && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSplitModal(true)}
+                    className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-orange-500 hover:bg-orange-50/50 text-slate-700 hover:text-orange-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">add_circle</span>
+                    <span>Request Additional Clinic Quota</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

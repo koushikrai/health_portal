@@ -55,7 +55,17 @@ export class ReportRepository {
         employee: true,
         test: true,
         vendor: true,
-        request: true
+        request: {
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                role: true
+              }
+            }
+          }
+        }
       },
       orderBy: { testDate: 'desc' }
     });

@@ -77,24 +77,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
 
               {userRole === 'CENTRAL' && (
-                <>
-                  <button
-                    onClick={() => onNavigateToTab('slots')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-900 border border-orange-200/70 text-xs font-semibold transition-colors cursor-pointer"
-                    title="Medical Slot Portal / Allocation Queue"
-                  >
-                    <span className="material-symbols-outlined text-[16px] text-secondary">calendar_month</span>
-                    <span>Slot Allocation Queue</span>
-                  </button>
-                  <button
-                    onClick={() => onNavigateToTab('requests')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-                    title="Corporate Request Queue"
-                  >
-                    <span className="material-symbols-outlined text-[16px] text-slate-600">assignment_returned</span>
-                    <span>Corporate Queue</span>
-                  </button>
-                </>
+                <button
+                  onClick={() => onNavigateToTab('requests')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-900 border border-orange-200/70 text-xs font-semibold transition-colors cursor-pointer"
+                  title="Unified Requests & Slot Allocations Queue"
+                >
+                  <span className="material-symbols-outlined text-[16px] text-secondary">assignment</span>
+                  <span>Requests Queue</span>
+                </button>
               )}
 
               {userRole === 'CLINIC' && (
@@ -120,22 +110,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
 
               {userRole === 'ADMIN' && (
-                <>
-                  <button
-                    onClick={() => onNavigateToTab('slots')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px] text-emerald-700">calendar_month</span>
-                    <span>Slot Portal</span>
-                  </button>
-                  <button
-                    onClick={() => onNavigateToTab('admin')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px] text-slate-700">admin_panel_settings</span>
-                    <span>Administration</span>
-                  </button>
-                </>
+                <button
+                  onClick={() => onNavigateToTab('admin')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px] text-slate-700">admin_panel_settings</span>
+                  <span>Administration</span>
+                </button>
               )}
             </div>
           )}

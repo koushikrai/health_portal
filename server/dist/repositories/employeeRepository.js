@@ -48,6 +48,7 @@ class EmployeeRepository {
                 department: true,
                 division: true,
                 position: true,
+                costCenter: true,
                 nationality: true,
                 status: true
             },

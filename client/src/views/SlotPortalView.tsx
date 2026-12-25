@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { SlotAssignmentModal } from '../components/slots/SlotAssignmentModal';
 import { SlotAllocationWorkspace as SlotWorkforcePanel } from '../components/slots/SlotAllocationWorkspace';
 import { SearchableSelect } from '../components/common/SearchableSelect';
+import { CostCenterOrProjectField, CostCenterMode } from '../components/common/CostCenterOrProjectField';
 
 interface ClinicSlotItem {
   id: string;
@@ -136,6 +137,7 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'ALLOCATED'>('ALL');
   const [regionFilter, setRegionFilter] = useState<string>('ALL');
   const [dynamicLocations, setDynamicLocations] = useState<Array<{ id: string; name: string; region: string }>>([]);
+  const [availableCostCenters, setAvailableCostCenters] = useState<Array<{ code: string; description?: string }>>([]);
   const [expandedReqIds, setExpandedReqIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -143,6 +145,13 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
       .then(res => {
         if (Array.isArray(res.data?.locations)) {
           setDynamicLocations(res.data.locations);
+        }
+      })
+      .catch(() => {});
+    api.getCostCenters()
+      .then(res => {
+        if (Array.isArray(res.data?.costCenters)) {
+          setAvailableCostCenters(res.data.costCenters);
         }
       })
       .catch(() => {});
@@ -211,7 +220,8 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
   const [newTestId, setNewTestId] = useState('5004955');
   const [newTitle, setNewTitle] = useState('Sadara Medical');
   const [newDept, setNewDept] = useState('PMTA');
-  const [newPlant, setNewPlant] = useState('Sadara Complex (Jubail)');
+  const [newPlant, setNewPlant] = useState('');
+  const [newCcMode, setNewCcMode] = useState<CostCenterMode>('COST_CENTER');
   const [newSlots, setNewSlots] = useState<number>(50);
   const [newNeedBy, setNewNeedBy] = useState('2026-11-20');
   const [newNote, setNewNote] = useState('Turnaround advance reservation for 50 unassigned workforce');
@@ -517,17 +527,25 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
       return;
     }
 
+    if (!newPlant.trim()) {
+      alert(newCcMode === 'COST_CENTER' ? 'Please select a Cost Center from the dropdown.' : 'Please enter a Project ID.');
+      return;
+    }
+
     try {
       setSubmittingPreBook(true);
       const matchedTest = masterTests.find(t => t.id === newTestId);
+      const ccTag = newCcMode === 'PROJECT_ID' ? 'Project ID' : 'Cost Center';
+      const formattedPlant = newCcMode === 'PROJECT_ID' ? `Project ID: ${newPlant.trim()}` : newPlant.trim();
+      const formattedNote = `[${ccTag}: ${newPlant.trim()}] ${newNote || ''}`.trim();
       const res = await api.createSlotRequest({
         title: matchedTest ? matchedTest.name : newTitle,
         testId: newTestId,
         department: newDept,
-        plant: newPlant,
+        plant: formattedPlant,
         requestedSlots: newSlots,
         needByDate: newNeedBy || undefined,
-        note: newNote
+        note: formattedNote
       });
 
       showToast(`Created slot reservation ${res.data?.slotRequest?.id || 'new'} for ${newSlots} employees! Sent to Central Queue.`);
@@ -1618,18 +1636,15 @@ export const SlotPortalView: React.FC<SlotPortalViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1">
-                  Industrial Facility / Site
-                </label>
-                <input
-                  type="text"
-                  value={newPlant}
-                  onChange={(e) => setNewPlant(e.target.value)}
-                  placeholder="e.g. Sadara Complex (Jubail) or Yanpet Plant"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-900"
-                />
-              </div>
+              <CostCenterOrProjectField
+                mode={newCcMode}
+                onModeChange={setNewCcMode}
+                value={newPlant}
+                onChange={setNewPlant}
+                costCenters={availableCostCenters}
+                labelClassName="text-[11px] font-bold uppercase text-slate-500 tracking-wider"
+                inputClassName="w-full border rounded-xl px-3.5 py-2 text-xs font-semibold focus:outline-none focus:border-secondary"
+              />
 
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 tracking-wider mb-1">

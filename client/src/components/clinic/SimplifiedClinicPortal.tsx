@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { PdfReportViewerModal } from '../certificate/PdfReportViewerModal';
 import { CertificateModal } from '../certificate/CertificateModal';
+import { BulkPdfDownloadModal } from '../reports/BulkPdfDownloadModal';
 
 interface SimplifiedClinicPortalProps {
   userRole?: string;
@@ -25,7 +26,7 @@ export interface SetCandidate {
   company: string;
   tests: string[]; // e.g. ['vis', 'aud', 'cxr', 'bld', 'bp']
   res: Record<string, CandidateTestResult>;
-  fit: '' | 'Fit' | 'Fit with restrictions' | 'Unfit';
+  fit: '' | 'Fit' | 'Fit with restrictions' | 'Unfit' | 'Consultation Needed' | 'Absent / Not Addressed';
   notes: string;
   pdf: { name: string; url: string } | null;
   done: string | null; // e.g. '2026-11-30' or null
@@ -79,11 +80,15 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
   // Modals State
   const [selectedPdfReport, setSelectedPdfReport] = useState<any>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<any>(null);
+  const [isBulkDownloadOpen, setIsBulkDownloadOpen] = useState<boolean>(false);
+  const [bulkDownloadScope, setBulkDownloadScope] = useState<'global' | 'batch'>('global');
 
   // Direct Inline Single-Row PDF Upload & Fitness State (No Conduct Modal)
   const [uploadingRowId, setUploadingRowId] = useState<string | null>(null);
   const [savingFitnessRowId, setSavingFitnessRowId] = useState<string | null>(null);
-  const [rowFitnessMap, setRowFitnessMap] = useState<Record<string, 'FIT' | 'CONDITIONAL' | 'UNFIT' | ''>>({});
+  const [rowFitnessMap, setRowFitnessMap] = useState<
+    Record<string, 'FIT' | 'CONDITIONAL' | 'UNFIT' | 'CONSULTATION_NEEDED' | 'ABSENT_NOT_ADDRESSED' | ''>
+  >({});
   const [uploadBanner, setUploadBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const singleFileInputRef = useRef<HTMLInputElement>(null);
   const uploadTargetRef = useRef<SetCandidate | null>(null);
@@ -94,7 +99,9 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
   const [bulkTestId, setBulkTestId] = useState<string>('5004955');
   const [bulkIssueDate, setBulkIssueDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [bulkValidityMonths, setBulkValidityMonths] = useState<number>(24);
-  const [bulkResult, setBulkResult] = useState<'FIT' | 'CONDITIONAL' | 'UNFIT'>('FIT');
+  const [bulkResult, setBulkResult] = useState<
+    'FIT' | 'CONDITIONAL' | 'UNFIT' | 'CONSULTATION_NEEDED' | 'ABSENT_NOT_ADDRESSED'
+  >('FIT');
   const [uploadingBulk, setUploadingBulk] = useState<boolean>(false);
   const [bulkUploadResult, setBulkUploadResult] = useState<any>(null);
   const bulkFilesInputRef = useRef<HTMLInputElement>(null);
@@ -271,8 +278,14 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
         });
       }
 
-      let fitDecision: '' | 'Fit' | 'Fit with restrictions' | 'Unfit' = '';
-      if (r.report?.result === 'FIT') fitDecision = 'Fit';
+      let fitDecision: '' | 'Fit' | 'Fit with restrictions' | 'Unfit' | 'Consultation Needed' | 'Absent / Not Addressed' = '';
+      const outcomeMeta = (r.report?.labData as any)?.outcome || '';
+      const remStr = String(r.report?.remarks || '');
+      if (outcomeMeta === 'CONSULTATION_NEEDED' || remStr.includes('[Outcome: CONSULTATION_NEEDED]')) {
+        fitDecision = 'Consultation Needed';
+      } else if (outcomeMeta === 'ABSENT_NOT_ADDRESSED' || remStr.includes('[Outcome: ABSENT_NOT_ADDRESSED]')) {
+        fitDecision = 'Absent / Not Addressed';
+      } else if (r.report?.result === 'FIT') fitDecision = 'Fit';
       else if (r.report?.result === 'CONDITIONAL') fitDecision = 'Fit with restrictions';
       else if (r.report?.result === 'UNFIT') fitDecision = 'Unfit';
 
@@ -428,12 +441,21 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
   // Handle Inline Fitness Selection -> Immediately marks request Completed
   const handleSelectFitness = async (
     candidate: SetCandidate,
-    fitValue: 'FIT' | 'CONDITIONAL' | 'UNFIT' | ''
+    fitValue: 'FIT' | 'CONDITIONAL' | 'UNFIT' | 'CONSULTATION_NEEDED' | 'ABSENT_NOT_ADDRESSED' | ''
   ) => {
     if (!fitValue) return;
     setRowFitnessMap((prev) => ({ ...prev, [candidate.id]: fitValue }));
     setSavingFitnessRowId(candidate.id);
-    const fitLabel = fitValue === 'CONDITIONAL' ? 'Restricted' : fitValue === 'UNFIT' ? 'Unfit' : 'Fit';
+    const fitLabel =
+      fitValue === 'CONDITIONAL'
+        ? 'Restricted'
+        : fitValue === 'UNFIT'
+        ? 'Unfit'
+        : fitValue === 'CONSULTATION_NEEDED'
+        ? 'Consultation Needed'
+        : fitValue === 'ABSENT_NOT_ADDRESSED'
+        ? 'Absent / Not Addressed'
+        : 'Fit';
 
     try {
       if (candidate.rawRequest?.id) {
@@ -442,16 +464,32 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
           result: fitValue,
           testDate: new Date().toISOString().slice(0, 10),
           doctorName: 'Clinic Medical Officer',
-          fileUrl: candidate.pdf?.url || undefined,
           remarks: `Fitness marked as ${fitLabel} via Clinic Portal`
         });
         await loadClinicData(selectedVendorId, true);
       } else {
         // Fallback for sample/mock rows without DB backing
-        candidate.fit = fitValue === 'CONDITIONAL' ? 'Fit with restrictions' : fitValue === 'UNFIT' ? 'Unfit' : 'Fit';
+        candidate.fit =
+          fitValue === 'CONDITIONAL'
+            ? 'Fit with restrictions'
+            : fitValue === 'UNFIT'
+            ? 'Unfit'
+            : fitValue === 'CONSULTATION_NEEDED'
+            ? 'Consultation Needed'
+            : fitValue === 'ABSENT_NOT_ADDRESSED'
+            ? 'Absent / Not Addressed'
+            : 'Fit';
         candidate.done = DEFAULT_TODAY;
       }
-      showBanner('success', `Marked ${candidate.name} (SAP ID: ${candidate.eid}) as ${fitLabel} — Status updated to Completed.`);
+      const statusLabel =
+        fitValue === 'FIT'
+          ? 'Completed'
+          : fitValue === 'UNFIT' || fitValue === 'CONDITIONAL'
+          ? 'Not Cleared'
+          : fitValue === 'CONSULTATION_NEEDED'
+          ? 'Consultation'
+          : 'Pending / Absent';
+      showBanner('success', `Marked ${candidate.name} (SAP ID: ${candidate.eid}) as ${fitLabel} — Status updated to ${statusLabel}.`);
     } catch (err: any) {
       showBanner('error', err?.response?.data?.error || err.message || 'Failed to update fitness status.');
     } finally {
@@ -719,6 +757,19 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
               >
                 <span className="material-symbols-outlined text-[16px]">upload_file</span>
                 <span>Bulk Upload Reports</span>
+              </button>
+
+              {/* Bulk Download Reports PDFs Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkDownloadScope('global');
+                  setIsBulkDownloadOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-primary/20 bg-primary/5 hover:bg-primary/10 text-primary font-semibold text-xs transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]">folder_zip</span>
+                <span>Bulk Download PDFs</span>
               </button>
 
               {/* Advanced View Button */}
@@ -1136,6 +1187,17 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                 />
                 <button
                   type="button"
+                  onClick={() => {
+                    setBulkDownloadScope('batch');
+                    setIsBulkDownloadOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-[15px]">folder_zip</span>
+                  <span>Bulk Download PDFs</span>
+                </button>
+                <button
+                  type="button"
                   onClick={openBulkUploadModal}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs whitespace-nowrap"
                 >
@@ -1190,7 +1252,13 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                         const statusKey = st(e);
                         const isUploading = uploadingRowId === e.id;
                         const isSavingFit = savingFitnessRowId === e.id;
-                        const currentFitCode: 'FIT' | 'CONDITIONAL' | 'UNFIT' | '' =
+                        const currentFitCode:
+                          | 'FIT'
+                          | 'CONDITIONAL'
+                          | 'UNFIT'
+                          | 'CONSULTATION_NEEDED'
+                          | 'ABSENT_NOT_ADDRESSED'
+                          | '' =
                           rowFitnessMap[e.id] ??
                           (e.fit === 'Fit'
                             ? 'FIT'
@@ -1198,7 +1266,23 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                             ? 'CONDITIONAL'
                             : e.fit === 'Unfit'
                             ? 'UNFIT'
+                            : e.fit === 'Consultation Needed'
+                            ? 'CONSULTATION_NEEDED'
+                            : e.fit === 'Absent / Not Addressed'
+                            ? 'ABSENT_NOT_ADDRESSED'
                             : '');
+                        const statusBadge =
+                          currentFitCode === 'FIT'
+                            ? { label: 'Completed', cls: 'bg-[#e2f5e8] text-[#17803d]' }
+                            : currentFitCode === 'UNFIT' || currentFitCode === 'CONDITIONAL'
+                            ? { label: 'Not Cleared', cls: 'bg-[#fde4e1] text-[#b42318]' }
+                            : currentFitCode === 'CONSULTATION_NEEDED'
+                            ? { label: 'Consultation', cls: 'bg-purple-100 text-purple-800' }
+                            : currentFitCode === 'ABSENT_NOT_ADDRESSED'
+                            ? { label: 'Pending / Absent', cls: 'bg-slate-200/80 text-slate-700' }
+                            : statusKey === 'Completed'
+                            ? { label: 'Completed', cls: 'bg-[#e2f5e8] text-[#17803d]' }
+                            : { label: 'Pending', cls: 'bg-[#fff1d6] text-[#a15c00]' };
                         return (
                           <tr
                             key={e.id}
@@ -1212,13 +1296,9 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                             <td className="py-3 px-3 text-[#62747d] font-mono text-xs">{e.iqama}</td>
                             <td className="py-3 px-3">
                               <span
-                                className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${
-                                  statusKey === 'Completed'
-                                    ? 'bg-[#e2f5e8] text-[#17803d]'
-                                    : 'bg-[#fff1d6] text-[#a15c00]'
-                                }`}
+                                className={`text-[12px] py-0.5 px-2.5 rounded-full font-semibold whitespace-nowrap ${statusBadge.cls}`}
                               >
-                                {statusKey === 'Completed' ? 'Completed' : 'Pending'}
+                                {statusBadge.label}
                               </span>
                             </td>
                             <td className="py-3 px-3">
@@ -1229,7 +1309,13 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                                   onChange={(ev) =>
                                     handleSelectFitness(
                                       e,
-                                      ev.target.value as 'FIT' | 'CONDITIONAL' | 'UNFIT' | ''
+                                      ev.target.value as
+                                        | 'FIT'
+                                        | 'CONDITIONAL'
+                                        | 'UNFIT'
+                                        | 'CONSULTATION_NEEDED'
+                                        | 'ABSENT_NOT_ADDRESSED'
+                                        | ''
                                     )
                                   }
                                   className={`text-xs font-semibold border rounded-lg px-2.5 py-1 focus:outline-none focus:border-secondary cursor-pointer disabled:opacity-60 ${
@@ -1239,6 +1325,10 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                                       ? 'bg-[#fff1d6] text-[#a15c00] border-[#a15c00]/25'
                                       : currentFitCode === 'UNFIT'
                                       ? 'bg-[#fde4e1] text-[#b42318] border-[#b42318]/25'
+                                      : currentFitCode === 'CONSULTATION_NEEDED'
+                                      ? 'bg-purple-50 text-purple-800 border-purple-200'
+                                      : currentFitCode === 'ABSENT_NOT_ADDRESSED'
+                                      ? 'bg-slate-100 text-slate-700 border-slate-300'
                                       : 'bg-slate-50 text-slate-600 border-slate-200'
                                   }`}
                                 >
@@ -1246,6 +1336,8 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                                   <option value="FIT">Fit</option>
                                   <option value="CONDITIONAL">Restricted</option>
                                   <option value="UNFIT">Unfit</option>
+                                  <option value="CONSULTATION_NEEDED">Consultation Needed</option>
+                                  <option value="ABSENT_NOT_ADDRESSED">Absent / Not Addressed</option>
                                 </select>
                                 {isSavingFit && (
                                   <span className="h-3.5 w-3.5 border-2 border-secondary/30 border-t-secondary rounded-full animate-spin" />
@@ -1544,6 +1636,8 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
                     <option value="FIT">Fit</option>
                     <option value="CONDITIONAL">Fit with restrictions</option>
                     <option value="UNFIT">Unfit</option>
+                    <option value="CONSULTATION_NEEDED">Consultation Needed</option>
+                    <option value="ABSENT_NOT_ADDRESSED">Absent / Not Addressed</option>
                   </select>
                 </div>
               </div>
@@ -1770,6 +1864,26 @@ export const SimplifiedClinicPortal: React.FC<SimplifiedClinicPortalProps> = ({
           onClose={() => setSelectedCertificate(null)}
         />
       )}
+
+      {/* Bulk PDF Reports Download Modal (Global or Scoped to Active Request Batch) */}
+      <BulkPdfDownloadModal
+        isOpen={isBulkDownloadOpen}
+        onClose={() => setIsBulkDownloadOpen(false)}
+        lockedVendorId={userRole === 'CLINIC' ? (vendorId || selectedVendorId) : undefined}
+        defaultBatchId={bulkDownloadScope === 'batch' && currentSet ? currentSet.id : ''}
+        scopedBatchLabel={bulkDownloadScope === 'batch' && currentSet ? `${currentSet.co} · ${currentSet.id}` : undefined}
+        scopedEmployees={
+          bulkDownloadScope === 'batch' && currentSet
+            ? currentSet.emps.map((emp) => ({
+                id: emp.rawRequest?.employeeId || emp.id,
+                employeeNo: emp.eid,
+                name: emp.name,
+                iqamaId: emp.iqama,
+                department: emp.dept
+              }))
+            : undefined
+        }
+      />
     </div>
   );
 };

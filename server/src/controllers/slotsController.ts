@@ -259,6 +259,12 @@ export class SlotsController {
         return res.status(404).json({ error: `Slot request ${id} not found` });
       }
 
+      if (slotRequest.status === 'FINALIZED') {
+        return res.status(403).json({
+          error: 'This slot allocation has been finalized and submitted to hospitals. Hospital allocations can no longer be changed or overridden.'
+        });
+      }
+
       let totalAllocated = 0;
 
       // Reset existing allocations for this request to 0 so new clinic choices take full effect
@@ -528,6 +534,12 @@ export class SlotsController {
         return res.status(404).json({ error: `Slot request ${id} not found` });
       }
 
+      if (slotRequest.status === 'FINALIZED') {
+        return res.status(403).json({
+          error: 'This slot allocation has been finalized and submitted to hospitals. Hospital allocations can no longer be changed or overridden.'
+        });
+      }
+
       // Check current assignment count
       const existingReqs = await RequestRepository.findRequestsForSlot(id, false);
 
@@ -671,6 +683,12 @@ export class SlotsController {
 
       if (!slotRequest) {
         return res.status(404).json({ error: `Slot request ${id} not found` });
+      }
+
+      if (slotRequest.status === 'FINALIZED') {
+        return res.status(403).json({
+          error: 'This slot allocation has been finalized and submitted to hospitals. Hospital allocations can no longer be changed or overridden.'
+        });
       }
 
       // Get existing assignments
@@ -867,6 +885,13 @@ export class SlotsController {
   static async unassignEmployee(req: Request, res: Response) {
     try {
       const { id, requestId } = req.params;
+
+      const slotRequest = await SlotRepository.findById(id);
+      if (slotRequest && slotRequest.status === 'FINALIZED') {
+        return res.status(403).json({
+          error: 'This slot allocation has been finalized and submitted to hospitals. Employees can no longer be unassigned.'
+        });
+      }
 
       const reqRecord = await RequestRepository.findById(requestId);
 

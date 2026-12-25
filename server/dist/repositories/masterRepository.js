@@ -11,6 +11,25 @@ class MasterRepository {
             orderBy: { code: 'asc' }
         });
     }
+    static async getCostCenters() {
+        const rows = await prisma_1.default.employee.findMany({
+            where: {
+                costCenter: { not: null }
+            },
+            distinct: ['costCenter'],
+            select: {
+                costCenter: true,
+                costCenterDesc: true
+            },
+            orderBy: { costCenter: 'asc' }
+        });
+        return rows
+            .filter((r) => Boolean(r.costCenter && r.costCenter.trim()))
+            .map((r) => ({
+            code: r.costCenter.trim(),
+            description: (r.costCenterDesc || '').trim()
+        }));
+    }
     static async getTestsWithRates(orderByField = 'id') {
         return prisma_1.default.medicalTest.findMany({
             include: {

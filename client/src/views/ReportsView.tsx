@@ -3,6 +3,8 @@ import { api } from '../api/client';
 import { SearchableSelect } from '../components/common/SearchableSelect';
 import { CertificateModal } from '../components/certificate/CertificateModal';
 import { PdfReportViewerModal } from '../components/certificate/PdfReportViewerModal';
+import { BulkPdfDownloadModal } from '../components/reports/BulkPdfDownloadModal';
+import { MonthlyReportModal, resolveReportOutcome } from '../components/reports/MonthlyReportModal';
 
 interface ReportsViewProps {
   onRenew?: (empNo: string, testId: string) => void;
@@ -46,6 +48,8 @@ export const ReportsView: React.FC<ReportsViewProps> = () => {
   // Modals
   const [selectedPdfReport, setSelectedPdfReport] = useState<any>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<any>(null);
+  const [isBulkDownloadOpen, setIsBulkDownloadOpen] = useState<boolean>(false);
+  const [isMonthlyReportOpen, setIsMonthlyReportOpen] = useState<boolean>(false);
 
   // Archive Reports State
   const [archiveReports, setArchiveReports] = useState<any[]>([]);
@@ -301,6 +305,24 @@ export const ReportsView: React.FC<ReportsViewProps> = () => {
           >
             <span className="material-symbols-outlined text-[15px] text-slate-500">folder_shared</span>
             <span>Certificate Archive</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsMonthlyReportOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-primary border border-slate-200 font-bold transition-all cursor-pointer shadow-2xs ml-1"
+          >
+            <span className="material-symbols-outlined text-[15px] text-secondary">table_view</span>
+            <span>Monthly Report</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsBulkDownloadOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-secondary hover:bg-secondary-hover text-white font-bold transition-all cursor-pointer shadow-xs ml-1"
+          >
+            <span className="material-symbols-outlined text-[15px]">folder_zip</span>
+            <span>Bulk Download PDFs</span>
           </button>
         </div>
       </div>
@@ -1091,17 +1113,26 @@ export const ReportsView: React.FC<ReportsViewProps> = () => {
                         {report.testDate ? new Date(report.testDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
                       </td>
                       <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                            report.result === 'FIT'
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : report.result === 'UNFIT'
-                              ? 'bg-rose-50 text-rose-800 border border-rose-200'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
-                          }`}
-                        >
-                          {report.result}
-                        </span>
+                        {(() => {
+                          const outcome = resolveReportOutcome(report);
+                          const badge =
+                            outcome === 'FIT'
+                              ? { label: 'Fit (Completed)', cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200' }
+                              : outcome === 'UNFIT'
+                              ? { label: 'Unfit (Not Cleared)', cls: 'bg-rose-50 text-rose-800 border border-rose-200' }
+                              : outcome === 'CONDITIONAL'
+                              ? { label: 'Restricted (Not Cleared)', cls: 'bg-rose-50 text-rose-800 border border-rose-200' }
+                              : outcome === 'CONSULTATION_NEEDED'
+                              ? { label: 'Consultation Needed', cls: 'bg-purple-50 text-purple-800 border border-purple-200' }
+                              : outcome === 'ABSENT_NOT_ADDRESSED'
+                              ? { label: 'Absent / Not Addressed', cls: 'bg-slate-100 text-slate-700 border border-slate-300' }
+                              : { label: report.result || 'Pending', cls: 'bg-amber-50 text-amber-800 border border-amber-200' };
+                          return (
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
@@ -1165,6 +1196,18 @@ export const ReportsView: React.FC<ReportsViewProps> = () => {
           onClose={() => setSelectedCertificate(null)}
         />
       )}
+
+      {/* Bulk PDF Reports Download Modal */}
+      <BulkPdfDownloadModal
+        isOpen={isBulkDownloadOpen}
+        onClose={() => setIsBulkDownloadOpen(false)}
+      />
+
+      {/* Monthly Medical Report Modal */}
+      <MonthlyReportModal
+        isOpen={isMonthlyReportOpen}
+        onClose={() => setIsMonthlyReportOpen(false)}
+      />
     </div>
   );
 };

@@ -100,6 +100,7 @@ router.get(
 // 4. Reference & Master Data
 // ==========================================
 router.get('/masters/departments', authenticate, MastersController.getDepartments);
+router.get('/masters/cost-centers', authenticate, MastersController.getCostCenters);
 router.get('/masters/locations', authenticate, MastersController.getLocations);
 router.get('/masters/rbac', authenticate, MastersController.getRbacMatrix);
 router.get('/masters/tests', authenticate, MastersController.getTests);
@@ -193,6 +194,12 @@ router.post(
   requireRole([Role.CLINIC]),
   uploadReportsMulter.array('files', 150),
   ReportsController.bulkUploadPdf
+);
+router.get(
+  '/reports/bulk-download',
+  authenticate,
+  requireRole([Role.HR, Role.REQUESTER, Role.CENTRAL, Role.CLINIC, Role.FINANCE, Role.ADMIN]),
+  ReportsController.bulkDownloadPdf
 );
 router.get('/reports/:id/certificate', authenticate, ReportsController.getCertificate);
 router.get('/reports/:id/file', authenticate, ReportsController.downloadReportFile);
